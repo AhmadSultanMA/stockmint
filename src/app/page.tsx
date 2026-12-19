@@ -63,8 +63,11 @@ export default function HomePage() {
         window.localStorage.getItem(STORAGE_KEY) !== null;
 
       const initial = hasExistingKey ? loadState() : seedDemoPortfolio();
-      for (const sym of Object.keys(initial.quotesCache)) {
-        syncedSymbolsRef.current.add(sym);
+      for (const [sym, q] of Object.entries(initial.quotesCache)) {
+        // Only treat real live/cache quotes as already synced; fallback seeds should hydrate once
+        if (q.source !== 'fallback') {
+          syncedSymbolsRef.current.add(sym);
+        }
       }
       setState(initial);
       setHydrated(true);
@@ -166,9 +169,13 @@ export default function HomePage() {
     const isDailyStale =
       !Number.isFinite(lastSyncMs) || Date.now() - lastSyncMs >= CLIENT_TTL_MS;
 
-    const missingSymbols = allSymbols.filter(
-      (sym) => !state.quotesCache[sym] && !syncedSymbolsRef.current.has(sym)
-    );
+    const missingOrFallbackSymbols = allSymbols.filter((sym) => {
+      if (syncedSymbolsRef.current.has(sym)) {
+        return false;
+      }
+      const cached = state.quotesCache[sym];
+      return !cached || cached.source === 'fallback';
+    });
 
     if (isDailyStale && allSymbols.length > 0) {
       for (const sym of allSymbols) {
@@ -178,12 +185,12 @@ export default function HomePage() {
         void syncQuotesForSymbols(allSymbols);
       }, 0);
       return () => window.clearTimeout(timer);
-    } else if (missingSymbols.length > 0) {
-      for (const sym of missingSymbols) {
+    } else if (missingOrFallbackSymbols.length > 0) {
+      for (const sym of missingOrFallbackSymbols) {
         syncedSymbolsRef.current.add(sym);
       }
       const timer = window.setTimeout(() => {
-        void syncQuotesForSymbols(missingSymbols);
+        void syncQuotesForSymbols(missingOrFallbackSymbols);
       }, 0);
       return () => window.clearTimeout(timer);
     }

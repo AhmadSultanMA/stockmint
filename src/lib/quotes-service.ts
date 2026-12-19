@@ -7,6 +7,7 @@ const globalForPrisma = globalThis as unknown as {
   __stockmintPendingSymbols?: Set<string>;
   __stockmintFxCache?: FxSnapshot | null;
   __stockmintInFlightRefresh?: Promise<CronRefreshSummary> | null;
+  __stockmintInFlightSymbolHydrate?: Map<string, Promise<StoredQuoteRecord>>;
   __stockmintDbBackoffUntilMs?: number;
 };
 
@@ -124,6 +125,13 @@ function getPendingSet(): Set<string> {
     globalForPrisma.__stockmintPendingSymbols = new Set();
   }
   return globalForPrisma.__stockmintPendingSymbols;
+}
+
+function getInFlightHydrateMap(): Map<string, Promise<StoredQuoteRecord>> {
+  if (!globalForPrisma.__stockmintInFlightSymbolHydrate) {
+    globalForPrisma.__stockmintInFlightSymbolHydrate = new Map();
+  }
+  return globalForPrisma.__stockmintInFlightSymbolHydrate;
 }
 
 export function getCacheTtlMs(): number {
@@ -392,24 +400,90 @@ export interface GetQuotesResult {
 
 /**
  * DB-first 24h cached quote lookup for public `GET /api/quotes`.
- * Never triggers unthrottled upstream external HTTP requests on public reads.
+ *
+ * - Existing cached records (`live` / `cache` / cooled-down `fallback`) NEVER
+ *   trigger upstream HTTP calls on public reads.
+ * - Strictly missing (never-before-cached) symbols perform a single-flight,
+ *   one-time initial live hydration and persist the result for 24h (or a 6h
+ *   retry cooldown on failure) so users immediately see real market prices.
  */
 export async function getQuotesForSymbols(
   symbols: readonly string[],
   options?: {
     store?: QuoteStoreAdapter;
+    fetchFn?: FetchLike;
     now?: Date;
+    hydrateMissing?: boolean;
   }
 ): Promise<GetQuotesResult> {
   const store = options?.store ?? createDefaultQuoteStore();
+  const fetchFn = options?.fetchFn ?? fetch;
   const now = options?.now ?? new Date();
+  const hydrateMissing = options?.hydrateMissing ?? true;
+  const ttlMs = getCacheTtlMs();
+  const retryMs = Math.min(ttlMs, STALE_RETRY_HOURS * 60 * 60 * 1000);
   const usdToIdr =
     globalForPrisma.__stockmintFxCache?.usdToIdr ?? getDefaultUsdToIdr();
 
-  const { records, storage } = await store.findMany(symbols);
+  const { records, storage: initialStorage } = await store.findMany(symbols);
+  let storageMode = initialStorage;
   const bySymbol = new Map<string, StoredQuoteRecord>();
   for (const rec of records) {
     bySymbol.set(rec.symbol, rec);
+  }
+
+  const missingSymbols = symbols.filter((sym) => !bySymbol.has(sym));
+
+  // One-time single-flight initial hydration for symbols with no cached record yet
+  if (hydrateMissing && missingSymbols.length > 0) {
+    const inFlightMap = getInFlightHydrateMap();
+    const fx = await resolveFxSnapshot({ fetchFn, nowMs: now.getTime() });
+
+    await Promise.all(
+      missingSymbols.slice(0, MAX_CRON_BATCH_SIZE).map(async (symbol) => {
+        let task = inFlightMap.get(symbol);
+        if (!task) {
+          task = (async () => {
+            const upstream = await fetchUpstreamQuote(symbol, fetchFn);
+            let record: StoredQuoteRecord;
+
+            if (upstream && upstream.priceNative > 0) {
+              const fxRateToIDR = computeFxRateToIDR(upstream.currency, fx);
+              record = {
+                symbol,
+                priceNative: upstream.priceNative,
+                currency: upstream.currency,
+                priceIDR: upstream.priceNative * fxRateToIDR,
+                dividendYieldPct: Math.max(0, upstream.dividendYieldPct),
+                fxRateToIDR,
+                source: 'live',
+                fetchedAt: now,
+                nextRefreshAt: new Date(now.getTime() + ttlMs),
+              };
+            } else {
+              const fb = buildFallbackRecord(symbol, now, fx.usdToIdr);
+              record = {
+                ...fb,
+                nextRefreshAt: new Date(now.getTime() + retryMs),
+              };
+              enqueueSymbolForNextDailySync(symbol);
+            }
+
+            const writeStorage = await store.upsert(record);
+            if (writeStorage === 'memory-fallback') {
+              storageMode = 'memory-fallback';
+            }
+            return record;
+          })().finally(() => {
+            inFlightMap.delete(symbol);
+          });
+          inFlightMap.set(symbol, task);
+        }
+
+        const resolved = await task;
+        bySymbol.set(symbol, resolved);
+      })
+    );
   }
 
   const quotes: Record<string, DailyQuoteDTO> = {};
@@ -425,6 +499,9 @@ export async function getQuotesForSymbols(
         staleSymbols.push(symbol);
         enqueueSymbolForNextDailySync(symbol);
       }
+      if (existing.source === 'fallback') {
+        queuedForSync.push(symbol);
+      }
       // Preserve 'fallback' if fallback; mark expired records as 'cache'
       const effectiveSource: QuoteSource =
         existing.source === 'fallback'
@@ -438,7 +515,7 @@ export async function getQuotesForSymbols(
       continue;
     }
 
-    // Missing from DB: return deterministic fallback & queue for next daily cron
+    // Missing from DB (when hydrateMissing is disabled or over batch cap)
     const fallback = buildFallbackRecord(symbol, now, usdToIdr);
     enqueueSymbolForNextDailySync(symbol);
     queuedForSync.push(symbol);
@@ -453,7 +530,7 @@ export async function getQuotesForSymbols(
     items,
     staleSymbols,
     queuedForSync,
-    storage,
+    storage: storageMode,
   };
 }
 
