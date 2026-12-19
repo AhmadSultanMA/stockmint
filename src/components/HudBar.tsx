@@ -14,6 +14,7 @@ export interface HudBarProps {
   onToggleTheme: (next: ThemeMode) => void;
   onToggleDemo: (enabled: boolean) => void;
   onSyncQuotes: () => void;
+  onOpenAdd: () => void;
   onOpenHoldings: () => void;
 }
 
@@ -101,6 +102,7 @@ export function HudBar({
   onToggleTheme,
   onToggleDemo,
   onSyncQuotes,
+  onOpenAdd,
   onOpenHoldings,
 }: HudBarProps) {
   const [accumulatedIDR, setAccumulatedIDR] = useState(0);
@@ -292,6 +294,18 @@ export function HudBar({
                 }`}
               />
               {isSyncing ? 'Syncing…' : 'Sync Daily'}
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenAdd}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition focus:outline-none focus:ring-2 focus:ring-emerald-400/70 ${
+                isLight
+                  ? 'border-emerald-600/35 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                  : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+              }`}
+            >
+              <span>+ Add</span>
             </button>
 
             <button

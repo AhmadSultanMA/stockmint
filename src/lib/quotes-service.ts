@@ -1017,3 +1017,60 @@ export async function refreshDailyQuotes(options?: {
   globalForPrisma.__stockmintInFlightRefresh = promise;
   return promise;
 }
+
+/**
+ * Returns the catalog of tickers available from the daily quote cache
+ * (DB/memory records merged with baseline symbols), zero upstream calls on
+ * already-cached records.
+ */
+export async function listCatalogQuotes(options?: {
+  store?: QuoteStoreAdapter;
+  now?: Date;
+}): Promise<{
+  items: DailyQuoteDTO[];
+  storage: 'database' | 'memory-fallback';
+}> {
+  const store = options?.store ?? createDefaultQuoteStore();
+  const now = options?.now ?? new Date();
+  const usdToIdr =
+    globalForPrisma.__stockmintFxCache?.usdToIdr ?? getDefaultUsdToIdr();
+
+  const knownSymbols = Array.from(
+    new Set([
+      ...DEFAULT_WATCHLIST_SYMBOLS,
+      ...Object.keys(BASELINE_FALLBACK_QUOTES),
+    ])
+  );
+
+  // Pull both stored records from DB/memory and baseline symbol seeds
+  const [dueAll, baselineLookup] = await Promise.all([
+    store.findDueForRefresh(now, true, MAX_PENDING_UNLISTED_SYMBOLS),
+    store.findMany(knownSymbols),
+  ]);
+
+  const bySymbol = new Map<string, StoredQuoteRecord>();
+  for (const rec of baselineLookup.records) {
+    bySymbol.set(rec.symbol, rec);
+  }
+  for (const rec of dueAll.records) {
+    bySymbol.set(rec.symbol, rec);
+  }
+
+  for (const symbol of knownSymbols) {
+    if (!bySymbol.has(symbol)) {
+      bySymbol.set(symbol, buildFallbackRecord(symbol, now, usdToIdr));
+    }
+  }
+
+  const items = Array.from(bySymbol.values())
+    .sort((a, b) => a.symbol.localeCompare(b.symbol))
+    .map((rec) => toQuoteDTO(rec));
+
+  const storage: 'database' | 'memory-fallback' =
+    dueAll.storage === 'memory-fallback' ||
+    baselineLookup.storage === 'memory-fallback'
+      ? 'memory-fallback'
+      : 'database';
+
+  return { items, storage };
+}

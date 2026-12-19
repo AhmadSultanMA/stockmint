@@ -2,6 +2,7 @@
 
 import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AddHoldingModal } from '@/components/AddHoldingModal';
 import { HoldingsDrawer } from '@/components/HoldingsDrawer';
 import { HudBar } from '@/components/HudBar';
 import { MachineManageModal } from '@/components/MachineManageModal';
@@ -49,6 +50,9 @@ export default function HomePage() {
   const [state, setState] = useState<LocalStorageState>(() => createEmptyState());
   const [hydrated, setHydrated] = useState(false);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [catalogQuotes, setCatalogQuotes] = useState<DailyQuoteDTO[]>([]);
+  const [isLoadingCatalog, setIsLoadingCatalog] = useState(false);
   const [selectedHoldingId, setSelectedHoldingId] = useState<string | null>(null);
   const [managingHoldingId, setManagingHoldingId] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -227,16 +231,62 @@ export default function HomePage() {
     setState(setDemoMode(enabled));
   };
 
-  const handleAddHolding = (input: NewHoldingInput) => {
-    const sanitizedInput: NewHoldingInput = state.demoMode
-      ? input
-      : {
-          ticker: input.ticker,
-          market: input.market,
-          lots: input.lots,
-          sharesPerLot: input.sharesPerLot,
-          position3D: input.position3D,
-        };
+  const loadCatalog = useCallback(async () => {
+    setIsLoadingCatalog(true);
+    try {
+      const res = await fetch('/api/quotes?catalog=1', { method: 'GET' });
+      if (!res.ok) {
+        return;
+      }
+      const payload = (await res.json()) as { items?: DailyQuoteDTO[] };
+      if (Array.isArray(payload.items)) {
+        setCatalogQuotes(payload.items);
+      }
+    } catch {
+      // Keep client-side quotesCache as fallback when offline
+    } finally {
+      setIsLoadingCatalog(false);
+    }
+  }, []);
+
+  const handleOpenAdd = () => {
+    setIsDrawerOpen(false);
+    setManagingHoldingId(null);
+    setIsAddModalOpen(true);
+    void loadCatalog();
+  };
+
+  // Merge server catalog with client quotesCache so live fetched quotes always win
+  const mergedCatalogQuotes = useMemo<DailyQuoteDTO[]>(() => {
+    const bySymbol = new Map<string, DailyQuoteDTO>();
+    for (const item of catalogQuotes) {
+      bySymbol.set(item.symbol, item);
+    }
+    for (const item of Object.values(state.quotesCache)) {
+      const existing = bySymbol.get(item.symbol);
+      if (!existing || item.source === 'live' || existing.source === 'fallback') {
+        bySymbol.set(item.symbol, item);
+      }
+    }
+    return Array.from(bySymbol.values()).sort((a, b) =>
+      a.symbol.localeCompare(b.symbol)
+    );
+  }, [catalogQuotes, state.quotesCache]);
+
+  const handleAddHolding = (
+    input: NewHoldingInput,
+    selectedQuote?: DailyQuoteDTO
+  ) => {
+    const sanitizedInput: NewHoldingInput = {
+      ticker: input.ticker,
+      market: input.market,
+      lots: input.lots,
+      sharesPerLot: input.sharesPerLot,
+      position3D: input.position3D,
+    };
+    if (selectedQuote) {
+      mergeQuotesCache([selectedQuote], state.lastSyncedAt ?? new Date().toISOString());
+    }
     const { state: next, holding } = addHolding(sanitizedInput);
     setState(next);
     setSelectedHoldingId(holding.id);
@@ -322,6 +372,7 @@ export default function HomePage() {
         onToggleTheme={handleToggleTheme}
         onToggleDemo={handleToggleDemo}
         onSyncQuotes={handleManualSync}
+        onOpenAdd={handleOpenAdd}
         onOpenHoldings={() => setIsDrawerOpen(true)}
       />
 
@@ -356,7 +407,7 @@ export default function HomePage() {
             <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
               <button
                 type="button"
-                onClick={() => setIsDrawerOpen(true)}
+                onClick={handleOpenAdd}
                 className="rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
               >
                 Add First Holding
@@ -560,7 +611,17 @@ export default function HomePage() {
         />
       )}
 
-      {/* Slide-over Holdings Management Drawer */}
+      {/* Dedicated Add Holding Modal (picks strictly from daily API quotes) */}
+      <AddHoldingModal
+        isOpen={isAddModalOpen}
+        onClose={() => setIsAddModalOpen(false)}
+        catalogQuotes={mergedCatalogQuotes}
+        isLoadingCatalog={isLoadingCatalog}
+        theme={theme}
+        onAddHolding={handleAddHolding}
+      />
+
+      {/* Slide-over Holdings Management Drawer (list only) */}
       <HoldingsDrawer
         isOpen={isDrawerOpen}
         onClose={() => setIsDrawerOpen(false)}
@@ -571,9 +632,12 @@ export default function HomePage() {
           setSelectedHoldingId(id);
           setIsDrawerOpen(false);
         }}
-        onAddHolding={handleAddHolding}
-        onUpdateHolding={handleUpdateHolding}
+        onManageHolding={(id) => {
+          setSelectedHoldingId(id);
+          setManagingHoldingId(id);
+        }}
         onDeleteHolding={handleDeleteHolding}
+        onOpenAdd={handleOpenAdd}
         onSeedDemo={handleSeedDemo}
         onImportJSON={handleImportJSON}
         onResetAll={handleResetAll}
