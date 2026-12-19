@@ -621,6 +621,23 @@ export function mergeQuotesCache(
   return nextState;
 }
 
+export function removeQuoteFromCache(
+  symbol: string,
+  storage?: StorageLike
+): LocalStorageState {
+  const current = loadState(storage);
+  const key = symbol.trim().toUpperCase();
+  const nextCache = { ...current.quotesCache };
+  delete nextCache[key];
+
+  const nextState: LocalStorageState = {
+    ...current,
+    quotesCache: nextCache,
+  };
+  saveState(nextState, storage);
+  return nextState;
+}
+
 export function resetStorage(storage?: StorageLike): LocalStorageState {
   const store = storage ?? getDefaultStorage();
   if (store) {

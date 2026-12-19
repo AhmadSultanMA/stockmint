@@ -14,6 +14,7 @@ import {
   deleteHolding,
   loadState,
   mergeQuotesCache,
+  removeQuoteFromCache,
   resetStorage,
   seedDemoPortfolio,
   setDemoMode,
@@ -271,6 +272,45 @@ export default function HomePage() {
       a.symbol.localeCompare(b.symbol)
     );
   }, [catalogQuotes, state.quotesCache]);
+
+  const handleDeleteCatalogQuote = useCallback(
+    async (
+      symbol: string,
+      password: string
+    ): Promise<{ ok: true } | { ok: false; error: string }> => {
+      try {
+        const res = await fetch('/api/quotes', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ symbol, password }),
+        });
+
+        const payload = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          symbol?: string;
+          error?: string;
+        };
+
+        if (!res.ok) {
+          return {
+            ok: false,
+            error: payload.error ?? `Failed to delete ${symbol} (HTTP ${res.status}).`,
+          };
+        }
+
+        const removedSymbol = (payload.symbol ?? symbol).trim().toUpperCase();
+        setCatalogQuotes((prev) =>
+          prev.filter((item) => item.symbol !== removedSymbol)
+        );
+        syncedSymbolsRef.current.delete(removedSymbol);
+        setState(removeQuoteFromCache(removedSymbol));
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Network error while deleting ticker.' };
+      }
+    },
+    []
+  );
 
   const handleAddHolding = (
     input: NewHoldingInput,
@@ -607,6 +647,7 @@ export default function HomePage() {
         isLoadingCatalog={isLoadingCatalog}
         theme={theme}
         onAddHolding={handleAddHolding}
+        onDeleteCatalogQuote={handleDeleteCatalogQuote}
       />
 
       {/* Slide-over Holdings Management Drawer (list only) */}

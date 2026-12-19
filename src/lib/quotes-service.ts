@@ -55,6 +55,7 @@ export interface QuoteStoreAdapter {
     storage: 'database' | 'memory-fallback';
   }>;
   upsert(record: StoredQuoteRecord): Promise<'database' | 'memory-fallback'>;
+  delete(symbol: string): Promise<'database' | 'memory-fallback'>;
 }
 
 export type FetchLike = (
@@ -332,6 +333,26 @@ export function createDefaultQuoteStore(): QuoteStoreAdapter {
               fetchedAt: record.fetchedAt,
               nextRefreshAt: record.nextRefreshAt,
             },
+          });
+          clearDbBackoff();
+          return 'database';
+        } catch {
+          tripDbBackoff();
+        }
+      }
+
+      return 'memory-fallback';
+    },
+
+    async delete(symbol) {
+      memory.delete(symbol);
+      getPendingSet().delete(symbol);
+
+      if (!isDbBackedOff()) {
+        try {
+          const prisma = getPrismaClient();
+          await prisma.dailyQuote.deleteMany({
+            where: { symbol },
           });
           clearDbBackoff();
           return 'database';
@@ -1073,4 +1094,17 @@ export async function listCatalogQuotes(options?: {
       : 'database';
 
   return { items, storage };
+}
+
+/**
+ * Deletes a single ticker from the shared DailyQuote cache (DB + memory + queue).
+ */
+export async function deleteQuoteSymbol(
+  symbol: string,
+  options?: { store?: QuoteStoreAdapter }
+): Promise<{ symbol: string; storage: 'database' | 'memory-fallback' }> {
+  const normalized = symbol.trim().toUpperCase();
+  const store = options?.store ?? createDefaultQuoteStore();
+  const storage = await store.delete(normalized);
+  return { symbol: normalized, storage };
 }

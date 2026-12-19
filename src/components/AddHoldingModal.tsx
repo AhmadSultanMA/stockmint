@@ -19,6 +19,10 @@ export interface AddHoldingModalProps {
   isLoadingCatalog: boolean;
   theme: ThemeMode;
   onAddHolding: (input: NewHoldingInput, selectedQuote: DailyQuoteDTO) => void;
+  onDeleteCatalogQuote: (
+    symbol: string,
+    password: string
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
 }
 
 function inferMarket(symbol: string): Market {
@@ -35,12 +39,20 @@ export function AddHoldingModal({
   isLoadingCatalog,
   theme,
   onAddHolding,
+  onDeleteCatalogQuote,
 }: AddHoldingModalProps) {
   const [marketFilter, setMarketFilter] = useState<'ALL' | 'IDX' | 'US'>('ALL');
   const [search, setSearch] = useState('');
   const [selectedSymbol, setSelectedSymbol] = useState<string>('');
   const [quantity, setQuantity] = useState('10');
   const [error, setError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteFeedback, setDeleteFeedback] = useState<{
+    tone: 'ok' | 'error';
+    message: string;
+  } | null>(null);
   const isLight = theme === 'light';
 
   useEffect(() => {
@@ -145,6 +157,42 @@ export function AddHoldingModal({
     setSearch('');
     setSelectedSymbol('');
     onClose();
+  };
+
+  const handleConfirmDeleteQuote = async () => {
+    if (!deleteTarget) {
+      return;
+    }
+    if (!deletePassword.trim()) {
+      setDeleteFeedback({
+        tone: 'error',
+        message: 'Enter the delete password from .env.',
+      });
+      return;
+    }
+
+    setIsDeleting(true);
+    setDeleteFeedback(null);
+    const res = await onDeleteCatalogQuote(deleteTarget, deletePassword);
+    setIsDeleting(false);
+
+    if (res.ok) {
+      const removed = deleteTarget;
+      if (selectedSymbol === removed) {
+        setSelectedSymbol('');
+      }
+      setDeleteTarget(null);
+      setDeletePassword('');
+      setDeleteFeedback({
+        tone: 'ok',
+        message: `Deleted ${removed} from the daily quote list.`,
+      });
+    } else {
+      setDeleteFeedback({
+        tone: 'error',
+        message: res.error,
+      });
+    }
   };
 
   return (
@@ -281,13 +329,11 @@ export function AddHoldingModal({
                   const isActive = selectedQuote?.symbol === item.symbol;
                   const market = inferMarket(item.symbol);
                   return (
-                    <button
+                    <div
                       key={item.symbol}
-                      type="button"
                       role="option"
                       aria-selected={isActive}
-                      onClick={() => setSelectedSymbol(item.symbol)}
-                      className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left transition ${
+                      className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 transition ${
                         isActive
                           ? isLight
                             ? 'border-emerald-500 bg-emerald-50 text-slate-900'
@@ -297,51 +343,157 @@ export function AddHoldingModal({
                             : 'border-transparent bg-zinc-950/70 text-zinc-200 hover:border-zinc-700'
                       }`}
                     >
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-sm font-bold">
-                          {item.symbol}
-                        </span>
-                        <span
-                          className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                            isLight
-                              ? 'bg-slate-200 text-slate-700'
-                              : 'bg-zinc-800 text-zinc-300'
-                          }`}
-                        >
-                          {market}
-                        </span>
-                        <span
-                          className={`rounded px-1.5 py-0.5 font-mono text-[9px] uppercase ${
-                            item.source === 'live'
-                              ? isLight
-                                ? 'bg-emerald-100 text-emerald-700'
-                                : 'bg-emerald-500/20 text-emerald-300'
-                              : isLight
-                                ? 'bg-slate-100 text-slate-500'
-                                : 'bg-zinc-800 text-zinc-400'
-                          }`}
-                        >
-                          {item.source}
-                        </span>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedSymbol(item.symbol)}
+                        className="flex flex-1 items-center justify-between gap-2 text-left focus:outline-none"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-sm font-bold">
+                            {item.symbol}
+                          </span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                              isLight
+                                ? 'bg-slate-200 text-slate-700'
+                                : 'bg-zinc-800 text-zinc-300'
+                            }`}
+                          >
+                            {market}
+                          </span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 font-mono text-[9px] uppercase ${
+                              item.source === 'live'
+                                ? isLight
+                                  ? 'bg-emerald-100 text-emerald-700'
+                                  : 'bg-emerald-500/20 text-emerald-300'
+                                : isLight
+                                  ? 'bg-slate-100 text-slate-500'
+                                  : 'bg-zinc-800 text-zinc-400'
+                            }`}
+                          >
+                            {item.source}
+                          </span>
+                        </div>
 
-                      <div className="text-right font-mono text-xs tabular-nums">
-                        <div className="font-semibold">
-                          {formatIDR(item.priceIDR)}
+                        <div className="text-right font-mono text-xs tabular-nums">
+                          <div className="font-semibold">
+                            {formatIDR(item.priceIDR)}
+                          </div>
+                          <div
+                            className={`text-[10px] ${
+                              isLight ? 'text-emerald-700' : 'text-emerald-300'
+                            }`}
+                          >
+                            Yield {item.dividendYieldPct.toFixed(2)}%
+                          </div>
                         </div>
-                        <div
-                          className={`text-[10px] ${
-                            isLight ? 'text-emerald-700' : 'text-emerald-300'
-                          }`}
-                        >
-                          Yield {item.dividendYieldPct.toFixed(2)}%
-                        </div>
-                      </div>
-                    </button>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDeleteTarget(item.symbol);
+                          setDeletePassword('');
+                          setDeleteFeedback(null);
+                        }}
+                        aria-label={`Delete ${item.symbol} from list`}
+                        title={`Delete ${item.symbol}`}
+                        className={`shrink-0 rounded-md border px-2 py-1 text-[10px] font-semibold transition ${
+                          isLight
+                            ? 'border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100'
+                            : 'border-rose-500/30 bg-rose-950/30 text-rose-300 hover:bg-rose-950/60'
+                        }`}
+                      >
+                        Delete
+                      </button>
+                    </div>
                   );
                 })
               )}
             </div>
+
+            {deleteTarget && (
+              <div
+                className={`space-y-2 rounded-xl border p-3 ${
+                  isLight
+                    ? 'border-rose-300 bg-rose-50/80'
+                    : 'border-rose-500/40 bg-rose-950/30'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className={`text-xs font-semibold ${
+                      isLight ? 'text-rose-800' : 'text-rose-200'
+                    }`}
+                  >
+                    Delete <span className="font-mono">{deleteTarget}</span> from list
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDeleteTarget(null);
+                      setDeletePassword('');
+                      setDeleteFeedback(null);
+                    }}
+                    className={`text-[11px] ${
+                      isLight
+                        ? 'text-slate-600 hover:text-slate-900'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    Cancel
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="password"
+                    value={deletePassword}
+                    onChange={(e) => setDeletePassword(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleConfirmDeleteQuote();
+                      }
+                    }}
+                    placeholder="Enter delete password…"
+                    aria-label="Delete password"
+                    autoFocus
+                    className={`w-full rounded-lg border px-3 py-1.5 text-xs focus:border-rose-500 focus:outline-none ${
+                      isLight
+                        ? 'border-rose-300 bg-white text-slate-900'
+                        : 'border-rose-500/40 bg-zinc-950 text-zinc-100'
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    disabled={isDeleting}
+                    onClick={() => void handleConfirmDeleteQuote()}
+                    className="shrink-0 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-rose-500 disabled:opacity-60"
+                  >
+                    {isDeleting ? 'Checking…' : 'Confirm'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {deleteFeedback && (
+              <p
+                role="status"
+                className={`rounded-lg border px-3 py-1.5 text-xs ${
+                  deleteFeedback.tone === 'ok'
+                    ? isLight
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                      : 'border-emerald-500/30 bg-emerald-950/40 text-emerald-200'
+                    : isLight
+                      ? 'border-rose-300 bg-rose-50 text-rose-700'
+                      : 'border-rose-500/40 bg-rose-950/50 text-rose-200'
+                }`}
+              >
+                {deleteFeedback.message}
+              </p>
+            )}
           </div>
 
           {/* Quantity Input ONLY — zero manual price/yield inputs */}
