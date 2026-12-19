@@ -1,0 +1,422 @@
+'use client';
+
+import dynamic from 'next/dynamic';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { HoldingsDrawer } from '@/components/HoldingsDrawer';
+import { HudBar } from '@/components/HudBar';
+import { getLevelProgress } from '@/lib/levels';
+import {
+  STORAGE_KEY,
+  addHolding,
+  createEmptyState,
+  deleteHolding,
+  importHoldingsJSON,
+  loadState,
+  mergeQuotesCache,
+  resetStorage,
+  seedDemoPortfolio,
+  setDemoMode,
+  updateHolding,
+  type NewHoldingInput,
+  type UpdateHoldingInput,
+} from '@/lib/storage';
+import type { DailyQuoteDTO, LocalStorageState } from '@/lib/types';
+import { calculatePortfolioMetrics, formatIDR, normalizeTicker } from '@/lib/yield-math';
+
+const FactoryScene = dynamic(
+  () => import('@/components/FactoryScene').then((mod) => mod.FactoryScene),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex h-full w-full items-center justify-center bg-zinc-950 text-xs font-mono text-zinc-500">
+        Initializing 3D Minting Floor…
+      </div>
+    ),
+  }
+);
+
+const CLIENT_TTL_MS = 24 * 60 * 60 * 1000;
+
+export default function HomePage() {
+  const [state, setState] = useState<LocalStorageState>(() => createEmptyState());
+  const [hydrated, setHydrated] = useState(false);
+  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [selectedHoldingId, setSelectedHoldingId] = useState<string | null>(null);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const syncedSymbolsRef = useRef<Set<string>>(new Set());
+  const syncInFlightRef = useRef(false);
+
+  // Hydrate from browser localStorage; auto-seed demo portfolio on brand-new first visit
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const hasExistingKey =
+        window.localStorage.getItem(STORAGE_KEY) !== null;
+
+      const initial = hasExistingKey ? loadState() : seedDemoPortfolio();
+      for (const sym of Object.keys(initial.quotesCache)) {
+        syncedSymbolsRef.current.add(sym);
+      }
+      setState(initial);
+      setHydrated(true);
+    }, 0);
+
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const portfolio = useMemo(
+    () => calculatePortfolioMetrics(state.holdings, state.quotesCache),
+    [state.holdings, state.quotesCache]
+  );
+
+  const selectedMetric = useMemo(
+    () =>
+      selectedHoldingId
+        ? portfolio.holdings.find((m) => m.holding.id === selectedHoldingId) ??
+          null
+        : null,
+    [portfolio.holdings, selectedHoldingId]
+  );
+
+  const syncQuotesForSymbols = useCallback(async (symbols: readonly string[]) => {
+    if (symbols.length === 0 || syncInFlightRef.current) {
+      return;
+    }
+
+    syncInFlightRef.current = true;
+    setIsSyncing(true);
+    setSyncError(null);
+
+    try {
+      const query = encodeURIComponent(symbols.join(','));
+      const res = await fetch(`/api/quotes?symbols=${query}`, {
+        method: 'GET',
+      });
+
+      if (!res.ok) {
+        throw new Error(`Quote sync returned HTTP ${res.status}`);
+      }
+
+      const payload = (await res.json()) as {
+        items?: DailyQuoteDTO[];
+        meta?: { respondedAt?: string };
+      };
+
+      if (Array.isArray(payload.items)) {
+        for (const item of payload.items) {
+          syncedSymbolsRef.current.add(item.symbol);
+        }
+        const next = mergeQuotesCache(
+          payload.items,
+          payload.meta?.respondedAt ?? new Date().toISOString()
+        );
+        setState(next);
+      }
+    } catch (err) {
+      setSyncError(
+        err instanceof Error
+          ? err.message
+          : 'Offline mode — using cached/manual quotes.'
+      );
+    } finally {
+      syncInFlightRef.current = false;
+      setIsSyncing(false);
+    }
+  }, []);
+
+  // Once-daily client sync guard: fetch /api/quotes only when cache is >24h old
+  // or when the user adds a ticker not yet present in localStorage quotesCache.
+  useEffect(() => {
+    if (!hydrated || state.holdings.length === 0) {
+      return;
+    }
+
+    const allSymbols = Array.from(
+      new Set(
+        state.holdings
+          .map((h) => normalizeTicker(h.ticker, h.market))
+          .filter(Boolean)
+      )
+    );
+
+    const lastSyncMs = state.lastSyncedAt
+      ? new Date(state.lastSyncedAt).getTime()
+      : 0;
+    const isDailyStale =
+      !Number.isFinite(lastSyncMs) || Date.now() - lastSyncMs >= CLIENT_TTL_MS;
+
+    const missingSymbols = allSymbols.filter(
+      (sym) => !state.quotesCache[sym] && !syncedSymbolsRef.current.has(sym)
+    );
+
+    if (isDailyStale && allSymbols.length > 0) {
+      for (const sym of allSymbols) {
+        syncedSymbolsRef.current.add(sym);
+      }
+      const timer = window.setTimeout(() => {
+        void syncQuotesForSymbols(allSymbols);
+      }, 0);
+      return () => window.clearTimeout(timer);
+    } else if (missingSymbols.length > 0) {
+      for (const sym of missingSymbols) {
+        syncedSymbolsRef.current.add(sym);
+      }
+      const timer = window.setTimeout(() => {
+        void syncQuotesForSymbols(missingSymbols);
+      }, 0);
+      return () => window.clearTimeout(timer);
+    }
+  }, [hydrated, state.holdings, state.lastSyncedAt, state.quotesCache, syncQuotesForSymbols]);
+
+  const handleManualSync = () => {
+    const allSymbols = Array.from(
+      new Set(
+        state.holdings
+          .map((h) => normalizeTicker(h.ticker, h.market))
+          .filter(Boolean)
+      )
+    );
+    if (allSymbols.length === 0) {
+      setSyncError('Add at least one holding before syncing quotes.');
+      return;
+    }
+    void syncQuotesForSymbols(allSymbols);
+  };
+
+  const handleToggleDemo = (enabled: boolean) => {
+    if (enabled) {
+      const seeded = seedDemoPortfolio();
+      setState(seeded);
+      setSelectedHoldingId(null);
+      return;
+    }
+    setState(setDemoMode(false));
+  };
+
+  const handleAddHolding = (input: NewHoldingInput) => {
+    const { state: next, holding } = addHolding(input);
+    setState(next);
+    setSelectedHoldingId(holding.id);
+  };
+
+  const handleUpdateHolding = (id: string, patch: UpdateHoldingInput) => {
+    const next = updateHolding(id, patch);
+    setState(next);
+  };
+
+  const handleDeleteHolding = (id: string) => {
+    const next = deleteHolding(id);
+    setState(next);
+    if (selectedHoldingId === id) {
+      setSelectedHoldingId(null);
+    }
+  };
+
+  const handleSeedDemo = () => {
+    const next = seedDemoPortfolio();
+    setState(next);
+    setSelectedHoldingId(null);
+  };
+
+  const handleImportJSON = (raw: string) => {
+    const res = importHoldingsJSON(raw);
+    if (res.ok) {
+      setState(res.state);
+      setSelectedHoldingId(null);
+      return { ok: true as const, count: res.count };
+    }
+    return res;
+  };
+
+  const handleResetAll = () => {
+    syncedSymbolsRef.current.clear();
+    const next = resetStorage();
+    setState(next);
+    setSelectedHoldingId(null);
+  };
+
+  const selectedProgress = useMemo(
+    () => (selectedMetric ? getLevelProgress(selectedMetric.equityIDR) : null),
+    [selectedMetric]
+  );
+
+  return (
+    <main className="relative h-dvh w-screen overflow-hidden bg-zinc-950 select-none">
+      {/* Top Telemetry HUD */}
+      <HudBar
+        portfolio={portfolio}
+        demoMode={state.demoMode}
+        lastSyncedAt={state.lastSyncedAt}
+        isSyncing={isSyncing}
+        syncError={syncError}
+        onToggleDemo={handleToggleDemo}
+        onSyncQuotes={handleManualSync}
+        onOpenHoldings={() => setIsDrawerOpen(true)}
+      />
+
+      {/* Fullscreen 3D Minting Factory */}
+      <div className="h-full w-full">
+        <FactoryScene
+          holdingsMetrics={portfolio.holdings}
+          selectedHoldingId={selectedHoldingId}
+          onSelectHolding={setSelectedHoldingId}
+        />
+      </div>
+
+      {/* Empty Factory Floor Onboarding Card */}
+      {hydrated && portfolio.machineCount === 0 && !isDrawerOpen && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-8 z-20 flex justify-center px-4">
+          <div className="pointer-events-auto max-w-md rounded-2xl border border-zinc-800 bg-zinc-950/90 p-5 text-center shadow-2xl backdrop-blur-md">
+            <h2 className="text-sm font-semibold text-zinc-100">
+              Your Minting Floor Is Empty
+            </h2>
+            <p className="mt-1 text-xs text-zinc-400">
+              Add an IDX or US stock holding to spawn a leveled 3D dividend
+              machine, or load the 5-machine demo factory.
+            </p>
+            <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => setIsDrawerOpen(true)}
+                className="rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
+              >
+                Add First Holding
+              </button>
+              <button
+                type="button"
+                onClick={handleSeedDemo}
+                className="rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-zinc-500"
+              >
+                Load Demo Factory
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Selected Machine Inspector Card (Click-to-Inspect) */}
+      {selectedMetric && selectedProgress && (
+        <section
+          aria-label="Selected machine inspector"
+          className="pointer-events-none fixed inset-x-0 bottom-4 z-20 flex justify-center px-3 sm:px-4"
+        >
+          <div className="pointer-events-auto w-full max-w-lg rounded-2xl border border-zinc-800/90 bg-zinc-950/90 px-4 py-3 text-zinc-100 shadow-2xl backdrop-blur-md">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-sm font-bold text-zinc-50">
+                  {selectedMetric.holding.ticker}
+                </span>
+                <span
+                  className="rounded-full border px-2 py-0.5 text-[11px] font-medium"
+                  style={{
+                    borderColor: `${selectedMetric.tier.accent}55`,
+                    backgroundColor: `${selectedMetric.tier.color}30`,
+                    color: selectedMetric.tier.accent,
+                  }}
+                >
+                  Lv.{selectedMetric.tier.level} {selectedMetric.tier.name}
+                </span>
+                <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] uppercase text-zinc-300">
+                  {selectedMetric.priceSource}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setIsDrawerOpen(true)}
+                  className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-xs font-medium text-zinc-200 hover:border-zinc-500"
+                >
+                  Manage
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedHoldingId(null)}
+                  className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25"
+                >
+                  Overview Camera
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-2 grid grid-cols-3 gap-2 font-mono text-xs tabular-nums">
+              <div>
+                <span className="block font-sans text-[10px] text-zinc-400">
+                  Position Equity
+                </span>
+                <span className="font-semibold text-zinc-100">
+                  {formatIDR(selectedMetric.equityIDR, { compact: true })}
+                </span>
+              </div>
+              <div>
+                <span className="block font-sans text-[10px] text-zinc-400">
+                  Annual Yield ({selectedMetric.effectiveYieldPct.toFixed(2)}%)
+                </span>
+                <span className="font-semibold text-emerald-300">
+                  {formatIDR(selectedMetric.annualDividendIDR, { compact: true })}/yr
+                </span>
+              </div>
+              <div>
+                <span className="block font-sans text-[10px] text-zinc-400">
+                  Mint Rate
+                </span>
+                <span className="font-semibold text-emerald-200">
+                  +{formatIDR(selectedMetric.perSecondIDR, {
+                    decimals: selectedMetric.perSecondIDR < 0.01 ? 4 : 2,
+                  })}
+                  /s
+                </span>
+              </div>
+            </div>
+
+            {/* Tier Upgrade Progress Bar */}
+            <div className="mt-2.5">
+              <div className="flex items-center justify-between text-[10px] text-zinc-400">
+                <span>
+                  {selectedMetric.shares.toLocaleString('id-ID')} shares @{' '}
+                  {formatIDR(selectedMetric.effectivePriceIDR)}
+                </span>
+                <span>
+                  {selectedProgress.next
+                    ? `${formatIDR(selectedProgress.remainingIDR, {
+                        compact: true,
+                      })} to Lv.${selectedProgress.next.level} ${
+                        selectedProgress.next.name
+                      }`
+                    : 'Max Tier Reached'}
+                </span>
+              </div>
+              <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+                <div
+                  className="h-full rounded-full transition-all duration-300"
+                  style={{
+                    width: `${selectedProgress.progressPct.toFixed(1)}%`,
+                    backgroundColor: selectedMetric.tier.accent,
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Slide-over Holdings Management Drawer */}
+      <HoldingsDrawer
+        isOpen={isDrawerOpen}
+        onClose={() => setIsDrawerOpen(false)}
+        holdingsMetrics={portfolio.holdings}
+        selectedHoldingId={selectedHoldingId}
+        onSelectHolding={(id) => {
+          setSelectedHoldingId(id);
+          setIsDrawerOpen(false);
+        }}
+        onAddHolding={handleAddHolding}
+        onUpdateHolding={handleUpdateHolding}
+        onDeleteHolding={handleDeleteHolding}
+        onSeedDemo={handleSeedDemo}
+        onImportJSON={handleImportJSON}
+        onResetAll={handleResetAll}
+      />
+    </main>
+  );
+}
