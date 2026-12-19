@@ -49,22 +49,37 @@ export function resolveShares(
   return lots * sharesPerLot;
 }
 
+export interface CalculationOptions {
+  /**
+   * When `false` (Real mode), simulated price/yield overrides are ignored so
+   * price and dividend yield come strictly from the daily quote snapshot.
+   * Defaults to `true` (Demo mode / standalone math).
+   */
+  allowManualOverrides?: boolean;
+}
+
 /**
  * Calculates equity, predicted annual dividend, per-second IDR rate,
  * and machine level tier for a single holding.
  */
 export function calculateHoldingMetrics(
   holding: Holding,
-  quote: DailyQuoteDTO | null
+  quote: DailyQuoteDTO | null,
+  options?: CalculationOptions
 ): HoldingMetrics {
+  const allowManual = options?.allowManualOverrides ?? true;
   const shares = resolveShares(holding);
 
-  const manualPrice = toNonNegativeFinite(holding.manualPriceIDR);
+  const manualPrice = allowManual
+    ? toNonNegativeFinite(holding.manualPriceIDR)
+    : null;
   const quotePrice = toNonNegativeFinite(quote?.priceIDR);
   const isManualPrice = manualPrice !== null;
   const effectivePriceIDR = manualPrice ?? quotePrice ?? 0;
 
-  const manualYield = toNonNegativeFinite(holding.manualYieldPct);
+  const manualYield = allowManual
+    ? toNonNegativeFinite(holding.manualYieldPct)
+    : null;
   const quoteYield = toNonNegativeFinite(quote?.dividendYieldPct);
   const isManualYield = manualYield !== null;
   const effectiveYieldPct = manualYield ?? quoteYield ?? 0;
@@ -104,7 +119,8 @@ export function calculateHoldingMetrics(
  */
 export function calculatePortfolioMetrics(
   holdings: readonly Holding[],
-  quotesBySymbol: Readonly<Record<string, DailyQuoteDTO | undefined>>
+  quotesBySymbol: Readonly<Record<string, DailyQuoteDTO | undefined>>,
+  options?: CalculationOptions
 ): PortfolioMetrics {
   const holdingMetrics: HoldingMetrics[] = [];
   let totalEquityIDR = 0;
@@ -115,7 +131,7 @@ export function calculatePortfolioMetrics(
   for (const holding of holdings) {
     const normalized = normalizeTicker(holding.ticker, holding.market);
     const quote = quotesBySymbol[holding.ticker] ?? quotesBySymbol[normalized] ?? null;
-    const metrics = calculateHoldingMetrics(holding, quote);
+    const metrics = calculateHoldingMetrics(holding, quote, options);
 
     holdingMetrics.push(metrics);
     totalEquityIDR += metrics.equityIDR;

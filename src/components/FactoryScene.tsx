@@ -2,7 +2,14 @@
 
 import { OrbitControls } from '@react-three/drei';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MutableRefObject,
+} from 'react';
 import {
   InstancedMesh,
   MathUtils,
@@ -11,7 +18,8 @@ import {
 } from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { MoneyMachine3D, getMachineNozzleOffset } from './MoneyMachine3D';
-import type { HoldingMetrics, ThemeMode } from '@/lib/types';
+import { clampFloorCoord } from '@/lib/storage';
+import type { HoldingMetrics, Position3D, ThemeMode } from '@/lib/types';
 import { getVisualDripRate } from '@/lib/yield-math';
 
 export interface FactorySceneProps {
@@ -19,6 +27,7 @@ export interface FactorySceneProps {
   selectedHoldingId: string | null;
   theme: ThemeMode;
   onSelectHolding: (holdingId: string | null) => void;
+  onUpdatePosition: (holdingId: string, position: Position3D) => void;
 }
 
 const SPACING_X = 4.35;
@@ -264,22 +273,37 @@ function InstancedDripParticles({ holdingsMetrics, positions }: DripSystemProps)
 }
 
 interface CameraRigProps {
+  selectedHoldingId: string | null;
   selectedPosition: [number, number, number] | null;
   machineCount: number;
+  isDraggingMachine: boolean;
+  controlsRef: MutableRefObject<OrbitControlsImpl | null>;
 }
 
-function CameraRig({ selectedPosition, machineCount }: CameraRigProps) {
-  const controlsRef = useRef<OrbitControlsImpl | null>(null);
+function CameraRig({
+  selectedHoldingId,
+  selectedPosition,
+  machineCount,
+  isDraggingMachine,
+  controlsRef,
+}: CameraRigProps) {
   const { size } = useThree();
   const isTweeningRef = useRef(false);
   const goalPosRef = useRef(new Vector3(0, 7.5, 11));
   const goalTargetRef = useRef(new Vector3(0, 0.9, 0));
+  const selectedPositionRef = useRef(selectedPosition);
+
+  useEffect(() => {
+    selectedPositionRef.current = selectedPosition;
+  }, [selectedPosition]);
 
   const isPortrait = size.width < 640;
 
+  // Focus camera only when selection ID, count, or orientation changes — never mid-drag
   useEffect(() => {
-    if (selectedPosition) {
-      const [x, , z] = selectedPosition;
+    const pos = selectedPositionRef.current;
+    if (selectedHoldingId && pos) {
+      const [x, , z] = pos;
       const dist = isPortrait ? 5.6 : 4.3;
       goalTargetRef.current.set(x, 1.15, z);
       goalPosRef.current.set(x + dist * 0.68, 3.35, z + dist);
@@ -295,9 +319,13 @@ function CameraRig({ selectedPosition, machineCount }: CameraRigProps) {
     goalTargetRef.current.set(0, 0.85, 0);
     goalPosRef.current.set(0, baseY, baseZ);
     isTweeningRef.current = true;
-  }, [selectedPosition, machineCount, isPortrait]);
+  }, [selectedHoldingId, machineCount, isPortrait]);
 
   useFrame(({ camera }, rawDelta) => {
+    if (isDraggingMachine) {
+      isTweeningRef.current = false;
+      return;
+    }
     if (!isTweeningRef.current || !controlsRef.current) {
       return;
     }
@@ -356,6 +384,7 @@ function CameraRig({ selectedPosition, machineCount }: CameraRigProps) {
     <OrbitControls
       ref={controlsRef}
       makeDefault
+      enabled={!isDraggingMachine}
       enableDamping
       dampingFactor={0.08}
       minDistance={2.8}
@@ -388,8 +417,17 @@ export function FactoryScene({
   selectedHoldingId,
   theme,
   onSelectHolding,
+  onUpdatePosition,
 }: FactorySceneProps) {
   const [webglSupported] = useState<boolean>(() => detectWebGLSupport());
+  const [isDraggingMachine, setIsDraggingMachine] = useState(false);
+  const [activeDrag, setActiveDrag] = useState<{
+    id: string;
+    x: number;
+    z: number;
+  } | null>(null);
+  const controlsRef = useRef<OrbitControlsImpl | null>(null);
+  const lastDragCommitMsRef = useRef(0);
   const isLight = theme === 'light';
 
   useEffect(() => {
@@ -398,10 +436,49 @@ export function FactoryScene({
     };
   }, []);
 
-  const positions = useMemo(
+  const handleDragStateChange = useCallback((dragging: boolean) => {
+    if (controlsRef.current) {
+      controlsRef.current.enabled = !dragging;
+    }
+    setIsDraggingMachine(dragging);
+    if (!dragging) {
+      setActiveDrag(null);
+    }
+  }, []);
+
+  const handleDragMove = useCallback((holdingId: string, x: number, z: number) => {
+    setActiveDrag({ id: holdingId, x, z });
+  }, []);
+
+  const handleDragCommit = useCallback(
+    (holdingId: string, pos: Position3D) => {
+      lastDragCommitMsRef.current = Date.now();
+      setActiveDrag(null);
+      onUpdatePosition(holdingId, pos);
+    },
+    [onUpdatePosition]
+  );
+
+  const gridPositions = useMemo(
     () => computeMachineLayout(holdingsMetrics.length),
     [holdingsMetrics.length]
   );
+
+  const positions = useMemo<Array<[number, number, number]>>(() => {
+    return holdingsMetrics.map((metric, idx) => {
+      if (activeDrag && activeDrag.id === metric.holding.id) {
+        return [activeDrag.x, 0, activeDrag.z];
+      }
+      if (metric.holding.position3D) {
+        return [
+          clampFloorCoord(metric.holding.position3D.x),
+          0,
+          clampFloorCoord(metric.holding.position3D.z),
+        ];
+      }
+      return gridPositions[idx] ?? [0, 0, 0];
+    });
+  }, [holdingsMetrics, gridPositions, activeDrag]);
 
   const selectedPosition = useMemo<[number, number, number] | null>(() => {
     if (!selectedHoldingId) {
@@ -451,7 +528,15 @@ export function FactoryScene({
         dpr={[1, 1.75]}
         gl={{ antialias: true, powerPreference: 'high-performance' }}
         camera={{ position: [0, 7.2, 11], fov: 44, near: 0.1, far: 140 }}
-        onPointerMissed={() => onSelectHolding(null)}
+        onPointerMissed={() => {
+          if (
+            isDraggingMachine ||
+            Date.now() - lastDragCommitMsRef.current < 180
+          ) {
+            return;
+          }
+          onSelectHolding(null);
+        }}
       >
         <color
           attach="background"
@@ -526,6 +611,9 @@ export function FactoryScene({
             isSelected={selectedHoldingId === metric.holding.id}
             theme={theme}
             onSelect={(id) => onSelectHolding(id)}
+            onDragStateChange={handleDragStateChange}
+            onDragMove={handleDragMove}
+            onDragCommit={handleDragCommit}
           />
         ))}
 
@@ -537,8 +625,11 @@ export function FactoryScene({
 
         {/* Smooth Click-to-Inspect & Overview Camera Rig */}
         <CameraRig
+          selectedHoldingId={selectedHoldingId}
           selectedPosition={selectedPosition}
           machineCount={holdingsMetrics.length}
+          isDraggingMachine={isDraggingMachine}
+          controlsRef={controlsRef}
         />
       </Canvas>
     </div>

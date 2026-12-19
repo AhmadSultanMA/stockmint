@@ -4,6 +4,7 @@ import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { HoldingsDrawer } from '@/components/HoldingsDrawer';
 import { HudBar } from '@/components/HudBar';
+import { MachineManageModal } from '@/components/MachineManageModal';
 import { getLevelProgress } from '@/lib/levels';
 import {
   STORAGE_KEY,
@@ -18,10 +19,16 @@ import {
   setDemoMode,
   setThemePreference,
   updateHolding,
+  updateHoldingPosition,
   type NewHoldingInput,
   type UpdateHoldingInput,
 } from '@/lib/storage';
-import type { DailyQuoteDTO, LocalStorageState, ThemeMode } from '@/lib/types';
+import type {
+  DailyQuoteDTO,
+  LocalStorageState,
+  Position3D,
+  ThemeMode,
+} from '@/lib/types';
 import { calculatePortfolioMetrics, formatIDR, normalizeTicker } from '@/lib/yield-math';
 
 const FactoryScene = dynamic(
@@ -43,6 +50,7 @@ export default function HomePage() {
   const [hydrated, setHydrated] = useState(false);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [selectedHoldingId, setSelectedHoldingId] = useState<string | null>(null);
+  const [managingHoldingId, setManagingHoldingId] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const syncedSymbolsRef = useRef<Set<string>>(new Set());
@@ -66,8 +74,11 @@ export default function HomePage() {
   }, []);
 
   const portfolio = useMemo(
-    () => calculatePortfolioMetrics(state.holdings, state.quotesCache),
-    [state.holdings, state.quotesCache]
+    () =>
+      calculatePortfolioMetrics(state.holdings, state.quotesCache, {
+        allowManualOverrides: state.demoMode,
+      }),
+    [state.holdings, state.quotesCache, state.demoMode]
   );
 
   const selectedMetric = useMemo(
@@ -77,6 +88,15 @@ export default function HomePage() {
           null
         : null,
     [portfolio.holdings, selectedHoldingId]
+  );
+
+  const managedMetric = useMemo(
+    () =>
+      managingHoldingId
+        ? portfolio.holdings.find((m) => m.holding.id === managingHoldingId) ??
+          null
+        : null,
+    [portfolio.holdings, managingHoldingId]
   );
 
   const syncQuotesForSymbols = useCallback(async (symbols: readonly string[]) => {
@@ -197,25 +217,44 @@ export default function HomePage() {
   };
 
   const handleToggleDemo = (enabled: boolean) => {
-    if (enabled) {
-      const seeded = seedDemoPortfolio();
-      setState(seeded);
-      setSelectedHoldingId(null);
-      return;
-    }
-    setState(setDemoMode(false));
+    setState(setDemoMode(enabled));
   };
 
   const handleAddHolding = (input: NewHoldingInput) => {
-    const { state: next, holding } = addHolding(input);
+    const sanitizedInput: NewHoldingInput = state.demoMode
+      ? input
+      : {
+          ticker: input.ticker,
+          market: input.market,
+          lots: input.lots,
+          sharesPerLot: input.sharesPerLot,
+          position3D: input.position3D,
+        };
+    const { state: next, holding } = addHolding(sanitizedInput);
     setState(next);
     setSelectedHoldingId(holding.id);
   };
 
   const handleUpdateHolding = (id: string, patch: UpdateHoldingInput) => {
-    const next = updateHolding(id, patch);
+    const sanitizedPatch: UpdateHoldingInput = state.demoMode
+      ? patch
+      : {
+          ticker: patch.ticker,
+          market: patch.market,
+          lots: patch.lots,
+          sharesPerLot: patch.sharesPerLot,
+          position3D: patch.position3D,
+        };
+    const next = updateHolding(id, sanitizedPatch);
     setState(next);
   };
+
+  const handleUpdatePosition = useCallback(
+    (id: string, position: Position3D | null) => {
+      setState(updateHoldingPosition(id, position));
+    },
+    []
+  );
 
   const handleDeleteHolding = (id: string) => {
     const next = deleteHolding(id);
@@ -223,12 +262,16 @@ export default function HomePage() {
     if (selectedHoldingId === id) {
       setSelectedHoldingId(null);
     }
+    if (managingHoldingId === id) {
+      setManagingHoldingId(null);
+    }
   };
 
   const handleSeedDemo = () => {
     const next = seedDemoPortfolio();
     setState(next);
     setSelectedHoldingId(null);
+    setManagingHoldingId(null);
   };
 
   const handleImportJSON = (raw: string) => {
@@ -236,6 +279,7 @@ export default function HomePage() {
     if (res.ok) {
       setState(res.state);
       setSelectedHoldingId(null);
+      setManagingHoldingId(null);
       return { ok: true as const, count: res.count };
     }
     return res;
@@ -246,6 +290,7 @@ export default function HomePage() {
     const next = resetStorage();
     setState(next);
     setSelectedHoldingId(null);
+    setManagingHoldingId(null);
   };
 
   const selectedProgress = useMemo(
@@ -280,6 +325,7 @@ export default function HomePage() {
           selectedHoldingId={selectedHoldingId}
           theme={theme}
           onSelectHolding={setSelectedHoldingId}
+          onUpdatePosition={handleUpdatePosition}
         />
       </div>
 
@@ -374,7 +420,10 @@ export default function HomePage() {
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setIsDrawerOpen(true)}
+                  onClick={() => {
+                    setIsDrawerOpen(false);
+                    setManagingHoldingId(selectedMetric.holding.id);
+                  }}
                   className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${
                     isLight
                       ? 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200'
@@ -488,6 +537,20 @@ export default function HomePage() {
             </div>
           </div>
         </section>
+      )}
+
+      {/* Dedicated Per-Machine Manage Modal (strictly isolated by holding.id) */}
+      {managedMetric && (
+        <MachineManageModal
+          key={`${managedMetric.holding.id}-${state.demoMode ? 'demo' : 'real'}`}
+          metric={managedMetric}
+          demoMode={state.demoMode}
+          theme={theme}
+          onClose={() => setManagingHoldingId(null)}
+          onUpdateHolding={handleUpdateHolding}
+          onResetPosition={(id) => handleUpdatePosition(id, null)}
+          onDeleteHolding={handleDeleteHolding}
+        />
       )}
 
       {/* Slide-over Holdings Management Drawer */}

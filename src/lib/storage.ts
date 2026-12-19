@@ -1,10 +1,12 @@
 import {
   DEFAULT_SHARES_PER_LOT,
+  FLOOR_BOUNDS_HALF_EXTENT,
   type DailyQuoteDTO,
   type Holding,
   type HoldingsExportPayload,
   type LocalStorageState,
   type Market,
+  type Position3D,
   type QuoteSource,
   type ThemeMode,
 } from './types';
@@ -25,6 +27,7 @@ export interface NewHoldingInput {
   sharesPerLot?: number;
   manualPriceIDR?: number;
   manualYieldPct?: number;
+  position3D?: Position3D;
 }
 
 export interface UpdateHoldingInput {
@@ -34,6 +37,7 @@ export interface UpdateHoldingInput {
   sharesPerLot?: number;
   manualPriceIDR?: number | null;
   manualYieldPct?: number | null;
+  position3D?: Position3D | null;
 }
 
 const VALID_MARKETS = new Set<Market>(['IDX', 'US', 'GLOBAL']);
@@ -189,6 +193,35 @@ function sanitizeOptionalNonNegative(value: unknown): number | undefined {
   return undefined;
 }
 
+export function clampFloorCoord(value: number): number {
+  if (!Number.isFinite(value)) {
+    return 0;
+  }
+  const clamped = Math.min(
+    FLOOR_BOUNDS_HALF_EXTENT,
+    Math.max(-FLOOR_BOUNDS_HALF_EXTENT, value)
+  );
+  return Math.round(clamped * 1000) / 1000;
+}
+
+export function sanitizePosition3D(raw: unknown): Position3D | undefined {
+  if (!isRecord(raw)) {
+    return undefined;
+  }
+  if (
+    typeof raw.x !== 'number' ||
+    !Number.isFinite(raw.x) ||
+    typeof raw.z !== 'number' ||
+    !Number.isFinite(raw.z)
+  ) {
+    return undefined;
+  }
+  return {
+    x: clampFloorCoord(raw.x),
+    z: clampFloorCoord(raw.z),
+  };
+}
+
 function sanitizeHolding(raw: unknown): Holding | null {
   if (!isRecord(raw)) {
     return null;
@@ -229,6 +262,7 @@ function sanitizeHolding(raw: unknown): Holding | null {
 
   const manualPriceIDR = sanitizeOptionalNonNegative(raw.manualPriceIDR);
   const manualYieldPct = sanitizeOptionalNonNegative(raw.manualYieldPct);
+  const position3D = sanitizePosition3D(raw.position3D);
 
   const holding: Holding = {
     id,
@@ -244,6 +278,9 @@ function sanitizeHolding(raw: unknown): Holding | null {
   }
   if (manualYieldPct !== undefined) {
     holding.manualYieldPct = manualYieldPct;
+  }
+  if (position3D !== undefined) {
+    holding.position3D = position3D;
   }
 
   return holding;
@@ -397,11 +434,15 @@ export function addHolding(
 
   const manualPriceIDR = sanitizeOptionalNonNegative(input.manualPriceIDR);
   const manualYieldPct = sanitizeOptionalNonNegative(input.manualYieldPct);
+  const position3D = sanitizePosition3D(input.position3D);
   if (manualPriceIDR !== undefined) {
     holding.manualPriceIDR = manualPriceIDR;
   }
   if (manualYieldPct !== undefined) {
     holding.manualYieldPct = manualYieldPct;
+  }
+  if (position3D !== undefined) {
+    holding.position3D = position3D;
   }
 
   const nextState: LocalStorageState = {
@@ -470,6 +511,15 @@ export function updateHolding(
       }
     }
 
+    if (patch.position3D === null) {
+      delete updated.position3D;
+    } else if (patch.position3D !== undefined) {
+      const sanitizedPos = sanitizePosition3D(patch.position3D);
+      if (sanitizedPos !== undefined) {
+        updated.position3D = sanitizedPos;
+      }
+    }
+
     return updated;
   });
 
@@ -479,6 +529,14 @@ export function updateHolding(
   };
   saveState(nextState, storage);
   return nextState;
+}
+
+export function updateHoldingPosition(
+  id: string,
+  position3D: Position3D | null,
+  storage?: StorageLike
+): LocalStorageState {
+  return updateHolding(id, { position3D }, storage);
 }
 
 export function deleteHolding(

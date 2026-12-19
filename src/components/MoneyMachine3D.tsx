@@ -5,12 +5,26 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CanvasTexture,
   LinearFilter,
+  Plane,
+  Raycaster,
   SRGBColorSpace,
+  Vector2,
+  Vector3,
+  type Camera,
   type Group,
   type Mesh,
 } from 'three';
-import type { HoldingMetrics, LevelTierId, ThemeMode } from '@/lib/types';
+import { clampFloorCoord } from '@/lib/storage';
+import type {
+  HoldingMetrics,
+  LevelTierId,
+  Position3D,
+  ThemeMode,
+} from '@/lib/types';
 import { formatIDR, getVisualDripRate } from '@/lib/yield-math';
+
+const FLOOR_PLANE = new Plane(new Vector3(0, 1, 0), 0);
+const DRAG_THRESHOLD_PX = 6;
 
 export interface MoneyMachine3DProps {
   metric: HoldingMetrics;
@@ -18,6 +32,9 @@ export interface MoneyMachine3DProps {
   isSelected: boolean;
   theme: ThemeMode;
   onSelect: (holdingId: string) => void;
+  onDragStateChange: (isDragging: boolean) => void;
+  onDragMove: (holdingId: string, x: number, z: number) => void;
+  onDragCommit: (holdingId: string, position: Position3D) => void;
 }
 
 interface MachineBadgeProps {
@@ -206,12 +223,17 @@ export function MoneyMachine3D({
   isSelected,
   theme,
   onSelect,
+  onDragStateChange,
+  onDragMove,
+  onDragCommit,
 }: MoneyMachine3DProps) {
   const [hovered, setHovered] = useState(false);
+  const [isDraggingThis, setIsDraggingThis] = useState(false);
   const pistonRef = useRef<Mesh | null>(null);
   const rotorARef = useRef<Mesh | null>(null);
   const rotorBRef = useRef<Mesh | null>(null);
   const haloRef = useRef<Group | null>(null);
+  const cleanupDragListenersRef = useRef<(() => void) | null>(null);
   const phaseRef = useRef(
     (metric.holding.id.charCodeAt(0) || 1) * 0.73
   );
@@ -223,11 +245,11 @@ export function MoneyMachine3D({
 
   useEffect(() => {
     return () => {
-      if (hovered) {
-        document.body.style.cursor = 'auto';
-      }
+      cleanupDragListenersRef.current?.();
+      cleanupDragListenersRef.current = null;
+      document.body.style.cursor = 'auto';
     };
-  }, [hovered]);
+  }, []);
 
   // Drive mechanical motion smoothly based on bounded visual drip rate
   useFrame((_, rawDelta) => {
@@ -256,20 +278,138 @@ export function MoneyMachine3D({
     }
   });
 
-  const handleClick = (e: ThreeEvent<MouseEvent>) => {
+  const handlePointerDown = (e: ThreeEvent<PointerEvent>) => {
+    if (e.nativeEvent.pointerType === 'mouse' && e.nativeEvent.button !== 0) {
+      return;
+    }
     e.stopPropagation();
-    onSelect(holding.id);
+
+    // Clean up any stale drag session first
+    cleanupDragListenersRef.current?.();
+
+    const pointerId = e.nativeEvent.pointerId;
+    const startClientX = e.nativeEvent.clientX;
+    const startClientY = e.nativeEvent.clientY;
+    const activeCamera: Camera = e.camera;
+    const canvasEl = e.nativeEvent.target as HTMLElement | null;
+
+    const hitVec = new Vector3();
+    const hasInitialHit = e.ray.intersectPlane(FLOOR_PLANE, hitVec) !== null;
+    const offsetX = hasInitialHit ? position[0] - hitVec.x : 0;
+    const offsetZ = hasInitialHit ? position[2] - hitVec.z : 0;
+
+    const raycaster = new Raycaster();
+    const ndc = new Vector2();
+    let exceededThreshold = false;
+    let latestX = clampFloorCoord(position[0]);
+    let latestZ = clampFloorCoord(position[2]);
+
+    // Pause OrbitControls synchronously before camera drag can engage
+    onDragStateChange(true);
+
+    const finishInteraction = (cancelled: boolean) => {
+      window.removeEventListener('pointermove', onWindowPointerMove);
+      window.removeEventListener('pointerup', onWindowPointerUp, true);
+      window.removeEventListener('pointercancel', onWindowPointerCancel, true);
+      window.removeEventListener('blur', onWindowBlur);
+      cleanupDragListenersRef.current = null;
+
+      setIsDraggingThis(false);
+      onDragStateChange(false);
+      document.body.style.cursor = hovered ? 'grab' : 'auto';
+
+      if (exceededThreshold) {
+        onDragCommit(holding.id, { x: latestX, z: latestZ });
+      } else if (!cancelled) {
+        onSelect(holding.id);
+      }
+    };
+
+    const onWindowPointerMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) {
+        return;
+      }
+
+      const distPx = Math.hypot(
+        ev.clientX - startClientX,
+        ev.clientY - startClientY
+      );
+
+      if (!exceededThreshold) {
+        if (distPx < DRAG_THRESHOLD_PX) {
+          return;
+        }
+        exceededThreshold = true;
+        setIsDraggingThis(true);
+        document.body.style.cursor = 'grabbing';
+      }
+
+      if (!canvasEl) {
+        return;
+      }
+      const rect = canvasEl.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) {
+        return;
+      }
+
+      ndc.set(
+        ((ev.clientX - rect.left) / rect.width) * 2 - 1,
+        -((ev.clientY - rect.top) / rect.height) * 2 + 1
+      );
+      raycaster.setFromCamera(ndc, activeCamera);
+
+      if (raycaster.ray.intersectPlane(FLOOR_PLANE, hitVec) !== null) {
+        latestX = clampFloorCoord(hitVec.x + offsetX);
+        latestZ = clampFloorCoord(hitVec.z + offsetZ);
+        onDragMove(holding.id, latestX, latestZ);
+      }
+    };
+
+    const onWindowPointerUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) {
+        return;
+      }
+      finishInteraction(false);
+    };
+
+    const onWindowPointerCancel = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) {
+        return;
+      }
+      finishInteraction(true);
+    };
+
+    const onWindowBlur = () => {
+      finishInteraction(true);
+    };
+
+    window.addEventListener('pointermove', onWindowPointerMove);
+    window.addEventListener('pointerup', onWindowPointerUp, true);
+    window.addEventListener('pointercancel', onWindowPointerCancel, true);
+    window.addEventListener('blur', onWindowBlur);
+
+    cleanupDragListenersRef.current = () => {
+      window.removeEventListener('pointermove', onWindowPointerMove);
+      window.removeEventListener('pointerup', onWindowPointerUp, true);
+      window.removeEventListener('pointercancel', onWindowPointerCancel, true);
+      window.removeEventListener('blur', onWindowBlur);
+      onDragStateChange(false);
+    };
   };
 
   const handlePointerOver = (e: ThreeEvent<PointerEvent>) => {
     e.stopPropagation();
     setHovered(true);
-    document.body.style.cursor = 'pointer';
+    if (!isDraggingThis) {
+      document.body.style.cursor = 'grab';
+    }
   };
 
   const handlePointerOut = () => {
     setHovered(false);
-    document.body.style.cursor = 'auto';
+    if (!isDraggingThis) {
+      document.body.style.cursor = 'auto';
+    }
   };
 
   const nozzle = getMachineNozzleOffset(level);
@@ -293,10 +433,18 @@ export function MoneyMachine3D({
   return (
     <group
       position={position}
-      onClick={handleClick}
+      onPointerDown={handlePointerDown}
+      onClick={(e) => e.stopPropagation()}
       onPointerOver={handlePointerOver}
       onPointerOut={handlePointerOut}
     >
+      {/* Active Floor Drag Placement Reticle */}
+      {isDraggingThis && (
+        <mesh position={[0, 0.03, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <ringGeometry args={[1.55, 1.72, 36]} />
+          <meshBasicMaterial color="#10b981" transparent opacity={0.85} />
+        </mesh>
+      )}
       {/* Industrial Plinth Base */}
       <mesh position={[0, 0.14, 0]} receiveShadow castShadow>
         <cylinderGeometry args={[1.35, 1.48, 0.28, 24]} />

@@ -8,11 +8,24 @@ export type ThemeMode = 'dark' | 'light';
 
 export const SECONDS_PER_YEAR = 31_536_000;
 
+/**
+ * Half-extent (in world units) of the draggable 3D factory floor bounds [-28, 28].
+ */
+export const FLOOR_BOUNDS_HALF_EXTENT = 28;
+
 export const DEFAULT_SHARES_PER_LOT: Record<Market, number> = {
   IDX: 100,
   US: 1,
   GLOBAL: 1,
 };
+
+/**
+ * Persisted 3D floor coordinates (Y is fixed on the y=0 floor plane).
+ */
+export interface Position3D {
+  x: number;
+  z: number;
+}
 
 /**
  * Serialized representation of the shared DailyQuote DB record.
@@ -40,6 +53,7 @@ export interface Holding {
   sharesPerLot: number;
   manualPriceIDR?: number;
   manualYieldPct?: number;
+  position3D?: Position3D;
   createdAt: string;
 }
 
