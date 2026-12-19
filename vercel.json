@@ -1,0 +1,8 @@
+{
+  "crons": [
+    {
+      "path": "/api/cron/daily-quotes",
+      "schedule": "0 1 * * *"
+    }
+  ]
+}
