@@ -101,15 +101,6 @@ export interface PortfolioMetrics {
 }
 
 /**
- * Schema for localStorage JSON backup export/import.
- */
-export interface HoldingsExportPayload {
-  version: 1;
-  exportedAt: string;
-  holdings: Holding[];
-}
-
-/**
  * Client-side localStorage state shape.
  */
 export interface LocalStorageState {

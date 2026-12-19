@@ -1,7 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type ChangeEvent } from 'react';
-import { exportHoldingsJSON } from '@/lib/storage';
+import { useEffect, useState } from 'react';
 import type { HoldingMetrics, ThemeMode } from '@/lib/types';
 import { formatIDR } from '@/lib/yield-math';
 
@@ -16,9 +15,6 @@ export interface HoldingsDrawerProps {
   onDeleteHolding: (id: string) => void;
   onOpenAdd: () => void;
   onSeedDemo: () => void;
-  onImportJSON: (
-    raw: string
-  ) => { ok: true; count: number } | { ok: false; error: string };
   onResetAll: () => void;
 }
 
@@ -33,15 +29,9 @@ export function HoldingsDrawer({
   onDeleteHolding,
   onOpenAdd,
   onSeedDemo,
-  onImportJSON,
   onResetAll,
 }: HoldingsDrawerProps) {
-  const [backupFeedback, setBackupFeedback] = useState<{
-    tone: 'ok' | 'error';
-    message: string;
-  } | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!isOpen) {
@@ -62,67 +52,9 @@ export function HoldingsDrawer({
 
   const isLight = theme === 'light';
 
-  const handleExport = () => {
-    try {
-      const json = exportHoldingsJSON(holdingsMetrics.map((m) => m.holding));
-      const blob = new Blob([json], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement('a');
-      const stamp = new Date().toISOString().slice(0, 10);
-      anchor.href = url;
-      anchor.download = `stockmint-holdings-${stamp}.json`;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      URL.revokeObjectURL(url);
-      setBackupFeedback({
-        tone: 'ok',
-        message: `Exported ${holdingsMetrics.length} holdings to JSON.`,
-      });
-    } catch {
-      setBackupFeedback({
-        tone: 'error',
-        message: 'Could not export JSON backup in this browser.',
-      });
-    }
-  };
-
-  const handleImportFile = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) {
-      return;
-    }
-
-    try {
-      const text = await file.text();
-      const result = onImportJSON(text);
-      if (result.ok) {
-        setBackupFeedback({
-          tone: 'ok',
-          message: `Imported ${result.count} holdings from ${file.name}.`,
-        });
-      } else {
-        setBackupFeedback({
-          tone: 'error',
-          message: result.error,
-        });
-      }
-    } catch {
-      setBackupFeedback({
-        tone: 'error',
-        message: 'Failed to read the selected JSON file.',
-      });
-    }
-  };
-
   const handleConfirmReset = () => {
     onResetAll();
     setConfirmReset(false);
-    setBackupFeedback({
-      tone: 'ok',
-      message: 'Cleared all local holdings and reset storage.',
-    });
   };
 
   return (
@@ -357,99 +289,48 @@ export function HoldingsDrawer({
           )}
         </div>
 
-        {/* Backup & Reset Footer */}
+        {/* Reset Footer */}
         <div
-          className={`space-y-2.5 border-t px-5 py-3.5 ${
+          className={`flex items-center justify-end border-t px-5 py-3.5 ${
             isLight
               ? 'border-slate-200 bg-slate-50/90'
               : 'border-zinc-800 bg-zinc-950/90'
           }`}
         >
-          {backupFeedback && (
-            <p
-              role="status"
-              className={`rounded-lg border px-3 py-1.5 text-xs ${
-                backupFeedback.tone === 'ok'
-                  ? isLight
-                    ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
-                    : 'border-emerald-500/30 bg-emerald-950/40 text-emerald-200'
-                  : isLight
-                    ? 'border-rose-300 bg-rose-50 text-rose-700'
-                    : 'border-rose-500/30 bg-rose-950/40 text-rose-200'
+          {!confirmReset ? (
+            <button
+              type="button"
+              onClick={() => setConfirmReset(true)}
+              className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${
+                isLight
+                  ? 'border-rose-300 bg-rose-50 text-rose-600 hover:bg-rose-100'
+                  : 'border-rose-500/30 bg-rose-950/30 text-rose-300 hover:bg-rose-950/60'
               }`}
             >
-              {backupFeedback.message}
-            </p>
-          )}
-
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+              Reset All
+            </button>
+          ) : (
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={handleExport}
-                className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
-                  isLight
-                    ? 'border-slate-300 bg-white text-slate-700 hover:border-slate-400'
-                    : 'border-zinc-700/80 bg-zinc-900 text-zinc-200 hover:border-zinc-500'
-                }`}
+                onClick={handleConfirmReset}
+                className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-500"
               >
-                Export JSON
+                Confirm Reset
               </button>
               <button
                 type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                onClick={() => setConfirmReset(false)}
+                className={`rounded-lg border px-2.5 py-1.5 text-xs ${
                   isLight
-                    ? 'border-slate-300 bg-white text-slate-700 hover:border-slate-400'
-                    : 'border-zinc-700/80 bg-zinc-900 text-zinc-200 hover:border-zinc-500'
+                    ? 'border-slate-300 text-slate-700 hover:text-slate-900'
+                    : 'border-zinc-700 text-zinc-300 hover:text-zinc-100'
                 }`}
               >
-                Import JSON
+                Cancel
               </button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="application/json,.json"
-                onChange={handleImportFile}
-                className="hidden"
-              />
             </div>
-
-            {!confirmReset ? (
-              <button
-                type="button"
-                onClick={() => setConfirmReset(true)}
-                className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
-                  isLight
-                    ? 'border-rose-300 bg-rose-50 text-rose-600 hover:bg-rose-100'
-                    : 'border-rose-500/30 bg-rose-950/30 text-rose-300 hover:bg-rose-950/60'
-                }`}
-              >
-                Reset All
-              </button>
-            ) : (
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={handleConfirmReset}
-                  className="rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-500"
-                >
-                  Confirm Reset
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmReset(false)}
-                  className={`rounded-lg border px-2 py-1.5 text-xs ${
-                    isLight
-                      ? 'border-slate-300 text-slate-700 hover:text-slate-900'
-                      : 'border-zinc-700 text-zinc-300 hover:text-zinc-100'
-                  }`}
-                >
-                  Cancel
-                </button>
-              </div>
-            )}
-          </div>
+          )}
         </div>
       </aside>
     </div>

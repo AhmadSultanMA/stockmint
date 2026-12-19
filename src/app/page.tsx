@@ -12,7 +12,6 @@ import {
   addHolding,
   createEmptyState,
   deleteHolding,
-  importHoldingsJSON,
   loadState,
   mergeQuotesCache,
   resetStorage,
@@ -331,17 +330,6 @@ export default function HomePage() {
     setManagingHoldingId(null);
   };
 
-  const handleImportJSON = (raw: string) => {
-    const res = importHoldingsJSON(raw);
-    if (res.ok) {
-      setState(res.state);
-      setSelectedHoldingId(null);
-      setManagingHoldingId(null);
-      return { ok: true as const, count: res.count };
-    }
-    return res;
-  };
-
   const handleResetAll = () => {
     syncedSymbolsRef.current.clear();
     const next = resetStorage();
@@ -639,7 +627,6 @@ export default function HomePage() {
         onDeleteHolding={handleDeleteHolding}
         onOpenAdd={handleOpenAdd}
         onSeedDemo={handleSeedDemo}
-        onImportJSON={handleImportJSON}
         onResetAll={handleResetAll}
       />
     </main>

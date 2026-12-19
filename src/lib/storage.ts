@@ -3,7 +3,6 @@ import {
   FLOOR_BOUNDS_HALF_EXTENT,
   type DailyQuoteDTO,
   type Holding,
-  type HoldingsExportPayload,
   type LocalStorageState,
   type Market,
   type Position3D,
@@ -620,74 +619,6 @@ export function mergeQuotesCache(
   };
   saveState(nextState, storage);
   return nextState;
-}
-
-export function exportHoldingsJSON(holdings: readonly Holding[]): string {
-  const payload: HoldingsExportPayload = {
-    version: 1,
-    exportedAt: new Date().toISOString(),
-    holdings: [...holdings],
-  };
-  return JSON.stringify(payload, null, 2);
-}
-
-export function parseHoldingsImportJSON(
-  raw: string
-): { ok: true; holdings: Holding[] } | { ok: false; error: string } {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return { ok: false, error: 'Invalid JSON syntax.' };
-  }
-
-  if (!isRecord(parsed)) {
-    return { ok: false, error: 'Backup payload must be a JSON object.' };
-  }
-
-  if (parsed.version !== 1) {
-    return { ok: false, error: 'Unsupported backup version (expected version 1).' };
-  }
-
-  if (!Array.isArray(parsed.holdings)) {
-    return { ok: false, error: 'Backup payload is missing a valid holdings array.' };
-  }
-
-  const holdings: Holding[] = [];
-  for (let i = 0; i < parsed.holdings.length; i += 1) {
-    const sanitized = sanitizeHolding(parsed.holdings[i]);
-    if (!sanitized) {
-      return {
-        ok: false,
-        error: `Holding entry at index ${i} is invalid (requires ticker and non-negative lots).`,
-      };
-    }
-    holdings.push(sanitized);
-  }
-
-  return { ok: true, holdings };
-}
-
-export function importHoldingsJSON(
-  raw: string,
-  storage?: StorageLike
-):
-  | { ok: true; state: LocalStorageState; count: number }
-  | { ok: false; error: string } {
-  const result = parseHoldingsImportJSON(raw);
-  if (!result.ok) {
-    return result;
-  }
-
-  const current = loadState(storage);
-  const nextState: LocalStorageState = {
-    ...current,
-    holdings: result.holdings,
-    demoMode: false,
-  };
-  saveState(nextState, storage);
-
-  return { ok: true, state: nextState, count: result.holdings.length };
 }
 
 export function resetStorage(storage?: StorageLike): LocalStorageState {
