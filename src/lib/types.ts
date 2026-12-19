@@ -4,6 +4,8 @@ export type Market = 'IDX' | 'US' | 'GLOBAL';
 
 export type LevelTierId = 1 | 2 | 3 | 4 | 5;
 
+export type ThemeMode = 'dark' | 'light';
+
 export const SECONDS_PER_YEAR = 31_536_000;
 
 export const DEFAULT_SHARES_PER_LOT: Record<Market, number> = {
@@ -101,4 +103,5 @@ export interface LocalStorageState {
   demoMode: boolean;
   quotesCache: Record<string, DailyQuoteDTO>;
   lastSyncedAt: string | null;
+  theme?: ThemeMode;
 }

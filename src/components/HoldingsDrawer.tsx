@@ -18,6 +18,7 @@ import {
   DEFAULT_SHARES_PER_LOT,
   type HoldingMetrics,
   type Market,
+  type ThemeMode,
 } from '@/lib/types';
 import { formatIDR, normalizeTicker } from '@/lib/yield-math';
 
@@ -26,6 +27,7 @@ export interface HoldingsDrawerProps {
   onClose: () => void;
   holdingsMetrics: readonly HoldingMetrics[];
   selectedHoldingId?: string | null;
+  theme?: ThemeMode;
   onSelectHolding?: (id: string) => void;
   onAddHolding: (input: NewHoldingInput) => void;
   onUpdateHolding: (id: string, patch: UpdateHoldingInput) => void;
@@ -74,6 +76,7 @@ export function HoldingsDrawer({
   onClose,
   holdingsMetrics,
   selectedHoldingId,
+  theme = 'dark',
   onSelectHolding,
   onAddHolding,
   onUpdateHolding,
@@ -293,9 +296,11 @@ export function HoldingsDrawer({
     });
   };
 
+  const isLight = theme === 'light';
+
   return (
     <div
-      className="fixed inset-0 z-40 flex justify-end bg-black/55 backdrop-blur-xs"
+      className="fixed inset-0 z-40 flex justify-end bg-black/45 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-label="Manage Holdings"
@@ -305,14 +310,28 @@ export function HoldingsDrawer({
         }
       }}
     >
-      <aside className="flex h-full w-full max-w-md flex-col border-l border-zinc-800 bg-zinc-950 text-zinc-100 shadow-2xl">
+      <aside
+        className={`flex h-full w-full max-w-md flex-col border-l shadow-2xl transition-colors ${
+          isLight
+            ? 'border-slate-200 bg-white text-slate-900'
+            : 'border-zinc-800 bg-zinc-950 text-zinc-100'
+        }`}
+      >
         {/* Drawer Header */}
-        <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-4">
+        <div
+          className={`flex items-center justify-between border-b px-5 py-4 ${
+            isLight ? 'border-slate-200' : 'border-zinc-800'
+          }`}
+        >
           <div>
-            <h2 className="text-base font-semibold tracking-tight text-zinc-50">
+            <h2
+              className={`text-base font-semibold tracking-tight ${
+                isLight ? 'text-slate-900' : 'text-zinc-50'
+              }`}
+            >
               Factory Holdings
             </h2>
-            <p className="text-xs text-zinc-400">
+            <p className={`text-xs ${isLight ? 'text-slate-500' : 'text-zinc-400'}`}>
               Stored locally in your browser · 1 machine per holding
             </p>
           </div>
@@ -320,7 +339,11 @@ export function HoldingsDrawer({
             type="button"
             onClick={onClose}
             aria-label="Close holdings drawer"
-            className="rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1 text-xs font-medium text-zinc-300 transition hover:border-zinc-600 hover:text-zinc-50 focus:outline-none focus:ring-2 focus:ring-emerald-400/60"
+            className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition focus:outline-none focus:ring-2 focus:ring-emerald-400/60 ${
+              isLight
+                ? 'border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200'
+                : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-600 hover:text-zinc-50'
+            }`}
           >
             Close
           </button>
@@ -331,17 +354,29 @@ export function HoldingsDrawer({
           {/* Add / Edit Form */}
           <form
             onSubmit={handleSubmit}
-            className="space-y-3 rounded-xl border border-zinc-800 bg-zinc-900/60 p-4"
+            className={`space-y-3 rounded-xl border p-4 ${
+              isLight
+                ? 'border-slate-200 bg-slate-50'
+                : 'border-zinc-800 bg-zinc-900/60'
+            }`}
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-300">
+              <h3
+                className={`text-xs font-semibold uppercase tracking-wider ${
+                  isLight ? 'text-slate-600' : 'text-zinc-300'
+                }`}
+              >
                 {editingId ? 'Edit Holding' : 'Add Holding'}
               </h3>
               {editingId && (
                 <button
                   type="button"
                   onClick={resetForm}
-                  className="text-xs text-zinc-400 hover:text-zinc-200"
+                  className={`text-xs ${
+                    isLight
+                      ? 'text-slate-500 hover:text-slate-800'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
                 >
                   Cancel edit
                 </button>
@@ -357,8 +392,12 @@ export function HoldingsDrawer({
                   onClick={() => handleMarketChange(m)}
                   className={`rounded-lg border px-2 py-1.5 text-xs font-medium transition ${
                     form.market === m
-                      ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-100'
-                      : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
+                      ? isLight
+                        ? 'border-emerald-600/50 bg-emerald-100 text-emerald-800'
+                        : 'border-emerald-500/60 bg-emerald-500/20 text-emerald-100'
+                      : isLight
+                        ? 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900'
+                        : 'border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
                   }`}
                 >
                   {m === 'IDX' ? 'IDX (100/lot)' : m === 'US' ? 'US (Shares)' : 'Global'}
@@ -369,7 +408,7 @@ export function HoldingsDrawer({
             {/* Ticker + Quantity */}
             <div className="grid grid-cols-2 gap-2.5">
               <label className="block space-y-1">
-                <span className="text-[11px] font-medium text-zinc-400">
+                <span className={`text-[11px] font-medium ${isLight ? 'text-slate-600' : 'text-zinc-400'}`}>
                   Ticker {form.market === 'IDX' ? '(auto .JK)' : ''}
                 </span>
                 <input
@@ -379,12 +418,16 @@ export function HoldingsDrawer({
                     setForm((prev) => ({ ...prev, ticker: e.target.value }))
                   }
                   placeholder={form.market === 'IDX' ? 'BBCA' : 'AAPL'}
-                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-sm uppercase text-zinc-100 placeholder:text-zinc-600 focus:border-emerald-500 focus:outline-none"
+                  className={`w-full rounded-lg border px-3 py-2 font-mono text-sm uppercase focus:border-emerald-500 focus:outline-none ${
+                    isLight
+                      ? 'border-slate-300 bg-white text-slate-900 placeholder:text-slate-400'
+                      : 'border-zinc-800 bg-zinc-950 text-zinc-100 placeholder:text-zinc-600'
+                  }`}
                 />
               </label>
 
               <label className="block space-y-1">
-                <span className="text-[11px] font-medium text-zinc-400">
+                <span className={`text-[11px] font-medium ${isLight ? 'text-slate-600' : 'text-zinc-400'}`}>
                   {form.market === 'IDX' ? 'Lots (×100 sh)' : 'Shares'}
                 </span>
                 <input
@@ -395,7 +438,11 @@ export function HoldingsDrawer({
                   onChange={(e) =>
                     setForm((prev) => ({ ...prev, lots: e.target.value }))
                   }
-                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-sm tabular-nums text-zinc-100 focus:border-emerald-500 focus:outline-none"
+                  className={`w-full rounded-lg border px-3 py-2 font-mono text-sm tabular-nums focus:border-emerald-500 focus:outline-none ${
+                    isLight
+                      ? 'border-slate-300 bg-white text-slate-900'
+                      : 'border-zinc-800 bg-zinc-950 text-zinc-100'
+                  }`}
                 />
               </label>
             </div>
@@ -403,7 +450,7 @@ export function HoldingsDrawer({
             {/* Manual Overrides */}
             <div className="grid grid-cols-2 gap-2.5">
               <label className="block space-y-1">
-                <span className="text-[11px] font-medium text-zinc-400">
+                <span className={`text-[11px] font-medium ${isLight ? 'text-slate-600' : 'text-zinc-400'}`}>
                   Manual Price (IDR)
                 </span>
                 <input
@@ -418,12 +465,16 @@ export function HoldingsDrawer({
                     }))
                   }
                   placeholder="Optional"
-                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-sm tabular-nums text-zinc-100 placeholder:text-zinc-600 focus:border-emerald-500 focus:outline-none"
+                  className={`w-full rounded-lg border px-3 py-2 font-mono text-sm tabular-nums focus:border-emerald-500 focus:outline-none ${
+                    isLight
+                      ? 'border-slate-300 bg-white text-slate-900 placeholder:text-slate-400'
+                      : 'border-zinc-800 bg-zinc-950 text-zinc-100 placeholder:text-zinc-600'
+                  }`}
                 />
               </label>
 
               <label className="block space-y-1">
-                <span className="text-[11px] font-medium text-zinc-400">
+                <span className={`text-[11px] font-medium ${isLight ? 'text-slate-600' : 'text-zinc-400'}`}>
                   Manual Yield (%)
                 </span>
                 <input
@@ -438,26 +489,36 @@ export function HoldingsDrawer({
                     }))
                   }
                   placeholder="Optional"
-                  className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-sm tabular-nums text-zinc-100 placeholder:text-zinc-600 focus:border-emerald-500 focus:outline-none"
+                  className={`w-full rounded-lg border px-3 py-2 font-mono text-sm tabular-nums focus:border-emerald-500 focus:outline-none ${
+                    isLight
+                      ? 'border-slate-300 bg-white text-slate-900 placeholder:text-slate-400'
+                      : 'border-zinc-800 bg-zinc-950 text-zinc-100 placeholder:text-zinc-600'
+                  }`}
                 />
               </label>
             </div>
 
             {/* Live Share & Tier Preview */}
-            <div className="flex items-center justify-between rounded-lg border border-zinc-800/80 bg-zinc-950/70 px-3 py-2 text-xs">
-              <span className="font-mono tabular-nums text-zinc-400">
+            <div
+              className={`flex items-center justify-between rounded-lg border px-3 py-2 text-xs ${
+                isLight
+                  ? 'border-slate-200 bg-white'
+                  : 'border-zinc-800/80 bg-zinc-950/70'
+              }`}
+            >
+              <span className={`font-mono tabular-nums ${isLight ? 'text-slate-600' : 'text-zinc-400'}`}>
                 {preview.shares.toLocaleString('id-ID')} shares
               </span>
               {preview.hasPrice ? (
                 <span
                   className="font-medium"
-                  style={{ color: preview.tier.accent }}
+                  style={{ color: isLight ? preview.tier.color : preview.tier.accent }}
                 >
                   Lv.{preview.tier.level} {preview.tier.name} (
                   {formatIDR(preview.equityIDR, { compact: true })})
                 </span>
               ) : (
-                <span className="text-zinc-500">
+                <span className={isLight ? 'text-slate-400' : 'text-zinc-500'}>
                   Uses daily quote price after save
                 </span>
               )}
@@ -525,8 +586,12 @@ export function HoldingsDrawer({
                       key={holding.id}
                       className={`rounded-xl border p-3 transition ${
                         isSelected
-                          ? 'border-emerald-500/60 bg-emerald-950/20'
-                          : 'border-zinc-800 bg-zinc-900/50 hover:border-zinc-700'
+                          ? isLight
+                            ? 'border-emerald-500/60 bg-emerald-50'
+                            : 'border-emerald-500/60 bg-emerald-950/20'
+                          : isLight
+                            ? 'border-slate-200 bg-slate-50/70 hover:border-slate-300'
+                            : 'border-zinc-800 bg-zinc-900/50 hover:border-zinc-700'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-2">
@@ -536,33 +601,55 @@ export function HoldingsDrawer({
                           className="text-left focus:outline-none"
                         >
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-mono text-sm font-semibold text-zinc-50">
+                            <span
+                              className={`font-mono text-sm font-semibold ${
+                                isLight ? 'text-slate-900' : 'text-zinc-50'
+                              }`}
+                            >
                               {holding.ticker}
                             </span>
-                            <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] font-medium text-zinc-300">
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                isLight
+                                  ? 'bg-slate-200 text-slate-700'
+                                  : 'bg-zinc-800 text-zinc-300'
+                              }`}
+                            >
                               {holding.market}
                             </span>
                             <span
                               className="rounded px-1.5 py-0.5 text-[10px] font-medium"
                               style={{
-                                backgroundColor: `${tier.color}33`,
-                                color: tier.accent,
+                                backgroundColor: isLight ? `${tier.color}1F` : `${tier.color}33`,
+                                color: isLight ? tier.color : tier.accent,
                               }}
                             >
                               Lv.{tier.level} {tier.name}
                             </span>
                             {(metric.isManualPrice || metric.isManualYield) && (
-                              <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-medium text-amber-200">
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                  isLight
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-amber-500/20 text-amber-200'
+                                }`}
+                              >
                                 Manual
                               </span>
                             )}
                             {metric.effectiveYieldPct === 0 && (
-                              <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-400">
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[10px] ${
+                                  isLight
+                                    ? 'bg-slate-200 text-slate-500'
+                                    : 'bg-zinc-800 text-zinc-400'
+                                }`}
+                              >
                                 0% yield
                               </span>
                             )}
                           </div>
-                          <p className="mt-1 font-mono text-xs tabular-nums text-zinc-400">
+                          <p className={`mt-1 font-mono text-xs tabular-nums ${isLight ? 'text-slate-500' : 'text-zinc-400'}`}>
                             {holding.market === 'IDX'
                               ? `${holding.lots} lots (${metric.shares.toLocaleString('id-ID')} sh)`
                               : `${metric.shares.toLocaleString('id-ID')} shares`}{' '}
@@ -574,7 +661,11 @@ export function HoldingsDrawer({
                           <button
                             type="button"
                             onClick={() => startEdit(metric)}
-                            className="rounded-md border border-zinc-700/80 px-2 py-1 text-[11px] font-medium text-zinc-300 hover:border-zinc-500 hover:text-zinc-50"
+                            className={`rounded-md border px-2 py-1 text-[11px] font-medium ${
+                              isLight
+                                ? 'border-slate-300 text-slate-700 hover:border-slate-400 hover:text-slate-900'
+                                : 'border-zinc-700/80 text-zinc-300 hover:border-zinc-500 hover:text-zinc-50'
+                            }`}
                           >
                             Edit
                           </button>
@@ -586,27 +677,35 @@ export function HoldingsDrawer({
                               }
                               onDeleteHolding(holding.id);
                             }}
-                            className="rounded-md border border-rose-500/30 px-2 py-1 text-[11px] font-medium text-rose-300 hover:bg-rose-500/15"
+                            className={`rounded-md border px-2 py-1 text-[11px] font-medium ${
+                              isLight
+                                ? 'border-rose-300 text-rose-600 hover:bg-rose-50'
+                                : 'border-rose-500/30 text-rose-300 hover:bg-rose-500/15'
+                            }`}
                           >
                             Delete
                           </button>
                         </div>
                       </div>
 
-                      <div className="mt-2 grid grid-cols-2 gap-2 border-t border-zinc-800/70 pt-2 font-mono text-xs tabular-nums">
+                      <div
+                        className={`mt-2 grid grid-cols-2 gap-2 border-t pt-2 font-mono text-xs tabular-nums ${
+                          isLight ? 'border-slate-200' : 'border-zinc-800/70'
+                        }`}
+                      >
                         <div>
-                          <span className="block text-[10px] font-sans text-zinc-500">
+                          <span className={`block text-[10px] font-sans ${isLight ? 'text-slate-500' : 'text-zinc-500'}`}>
                             Equity
                           </span>
-                          <span className="text-zinc-200">
+                          <span className={isLight ? 'text-slate-800' : 'text-zinc-200'}>
                             {formatIDR(metric.equityIDR)}
                           </span>
                         </div>
                         <div className="text-right">
-                          <span className="block text-[10px] font-sans text-zinc-500">
+                          <span className={`block text-[10px] font-sans ${isLight ? 'text-slate-500' : 'text-zinc-500'}`}>
                             Est. Dividend / yr
                           </span>
-                          <span className="text-emerald-300">
+                          <span className={isLight ? 'text-emerald-700' : 'text-emerald-300'}>
                             {formatIDR(metric.annualDividendIDR)}
                           </span>
                         </div>
@@ -620,14 +719,24 @@ export function HoldingsDrawer({
         </div>
 
         {/* Backup & Reset Footer */}
-        <div className="space-y-2.5 border-t border-zinc-800 bg-zinc-950/90 px-5 py-3.5">
+        <div
+          className={`space-y-2.5 border-t px-5 py-3.5 ${
+            isLight
+              ? 'border-slate-200 bg-slate-50/90'
+              : 'border-zinc-800 bg-zinc-950/90'
+          }`}
+        >
           {backupFeedback && (
             <p
               role="status"
               className={`rounded-lg border px-3 py-1.5 text-xs ${
                 backupFeedback.tone === 'ok'
-                  ? 'border-emerald-500/30 bg-emerald-950/40 text-emerald-200'
-                  : 'border-rose-500/30 bg-rose-950/40 text-rose-200'
+                  ? isLight
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                    : 'border-emerald-500/30 bg-emerald-950/40 text-emerald-200'
+                  : isLight
+                    ? 'border-rose-300 bg-rose-50 text-rose-700'
+                    : 'border-rose-500/30 bg-rose-950/40 text-rose-200'
               }`}
             >
               {backupFeedback.message}
@@ -639,14 +748,22 @@ export function HoldingsDrawer({
               <button
                 type="button"
                 onClick={handleExport}
-                className="rounded-lg border border-zinc-700/80 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-zinc-500"
+                className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                  isLight
+                    ? 'border-slate-300 bg-white text-slate-700 hover:border-slate-400'
+                    : 'border-zinc-700/80 bg-zinc-900 text-zinc-200 hover:border-zinc-500'
+                }`}
               >
                 Export JSON
               </button>
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="rounded-lg border border-zinc-700/80 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-zinc-500"
+                className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                  isLight
+                    ? 'border-slate-300 bg-white text-slate-700 hover:border-slate-400'
+                    : 'border-zinc-700/80 bg-zinc-900 text-zinc-200 hover:border-zinc-500'
+                }`}
               >
                 Import JSON
               </button>
@@ -663,7 +780,11 @@ export function HoldingsDrawer({
               <button
                 type="button"
                 onClick={() => setConfirmReset(true)}
-                className="rounded-lg border border-rose-500/30 bg-rose-950/30 px-2.5 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-950/60"
+                className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                  isLight
+                    ? 'border-rose-300 bg-rose-50 text-rose-600 hover:bg-rose-100'
+                    : 'border-rose-500/30 bg-rose-950/30 text-rose-300 hover:bg-rose-950/60'
+                }`}
               >
                 Reset All
               </button>
@@ -679,7 +800,11 @@ export function HoldingsDrawer({
                 <button
                   type="button"
                   onClick={() => setConfirmReset(false)}
-                  className="rounded-lg border border-zinc-700 px-2 py-1.5 text-xs text-zinc-300 hover:text-zinc-100"
+                  className={`rounded-lg border px-2 py-1.5 text-xs ${
+                    isLight
+                      ? 'border-slate-300 text-slate-700 hover:text-slate-900'
+                      : 'border-zinc-700 text-zinc-300 hover:text-zinc-100'
+                  }`}
                 >
                   Cancel
                 </button>

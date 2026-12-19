@@ -6,6 +6,7 @@ import {
   type LocalStorageState,
   type Market,
   type QuoteSource,
+  type ThemeMode,
 } from './types';
 import { normalizeTicker } from './yield-math';
 
@@ -62,6 +63,7 @@ export function createEmptyState(): LocalStorageState {
     demoMode: false,
     quotesCache: {},
     lastSyncedAt: null,
+    theme: 'dark',
   };
 }
 
@@ -330,12 +332,14 @@ export function loadState(storage?: StorageLike): LocalStorageState {
     const demoMode = typeof parsed.demoMode === 'boolean' ? parsed.demoMode : false;
     const lastSyncedAt =
       typeof parsed.lastSyncedAt === 'string' ? parsed.lastSyncedAt : null;
+    const theme: ThemeMode = parsed.theme === 'light' ? 'light' : 'dark';
 
     return {
       holdings,
       demoMode,
       quotesCache,
       lastSyncedAt,
+      theme,
     };
   } catch {
     return createEmptyState();
@@ -490,6 +494,19 @@ export function deleteHolding(
   return nextState;
 }
 
+export function setThemePreference(
+  theme: ThemeMode,
+  storage?: StorageLike
+): LocalStorageState {
+  const current = loadState(storage);
+  const nextState: LocalStorageState = {
+    ...current,
+    theme,
+  };
+  saveState(nextState, storage);
+  return nextState;
+}
+
 export function seedDemoPortfolio(storage?: StorageLike): LocalStorageState {
   const current = loadState(storage);
   const { holdings, quotesCache } = getDemoSeed();
@@ -501,6 +518,7 @@ export function seedDemoPortfolio(storage?: StorageLike): LocalStorageState {
       ...current.quotesCache,
     },
     lastSyncedAt: current.lastSyncedAt ?? new Date().toISOString(),
+    theme: current.theme ?? 'dark',
   };
   saveState(nextState, storage);
   return nextState;

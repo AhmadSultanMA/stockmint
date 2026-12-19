@@ -16,11 +16,12 @@ import {
   resetStorage,
   seedDemoPortfolio,
   setDemoMode,
+  setThemePreference,
   updateHolding,
   type NewHoldingInput,
   type UpdateHoldingInput,
 } from '@/lib/storage';
-import type { DailyQuoteDTO, LocalStorageState } from '@/lib/types';
+import type { DailyQuoteDTO, LocalStorageState, ThemeMode } from '@/lib/types';
 import { calculatePortfolioMetrics, formatIDR, normalizeTicker } from '@/lib/yield-math';
 
 const FactoryScene = dynamic(
@@ -183,6 +184,18 @@ export default function HomePage() {
     void syncQuotesForSymbols(allSymbols);
   };
 
+  const theme: ThemeMode = state.theme === 'light' ? 'light' : 'dark';
+  const isLight = theme === 'light';
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', !isLight);
+    document.documentElement.style.colorScheme = isLight ? 'light' : 'dark';
+  }, [isLight]);
+
+  const handleToggleTheme = (nextTheme: ThemeMode) => {
+    setState(setThemePreference(nextTheme));
+  };
+
   const handleToggleDemo = (enabled: boolean) => {
     if (enabled) {
       const seeded = seedDemoPortfolio();
@@ -241,14 +254,20 @@ export default function HomePage() {
   );
 
   return (
-    <main className="relative h-dvh w-screen overflow-hidden bg-zinc-950 select-none">
+    <main
+      className={`relative h-dvh w-screen overflow-hidden select-none transition-colors ${
+        isLight ? 'bg-slate-100' : 'bg-zinc-950'
+      }`}
+    >
       {/* Top Telemetry HUD */}
       <HudBar
         portfolio={portfolio}
         demoMode={state.demoMode}
+        theme={theme}
         lastSyncedAt={state.lastSyncedAt}
         isSyncing={isSyncing}
         syncError={syncError}
+        onToggleTheme={handleToggleTheme}
         onToggleDemo={handleToggleDemo}
         onSyncQuotes={handleManualSync}
         onOpenHoldings={() => setIsDrawerOpen(true)}
@@ -259,6 +278,7 @@ export default function HomePage() {
         <FactoryScene
           holdingsMetrics={portfolio.holdings}
           selectedHoldingId={selectedHoldingId}
+          theme={theme}
           onSelectHolding={setSelectedHoldingId}
         />
       </div>
@@ -266,11 +286,17 @@ export default function HomePage() {
       {/* Empty Factory Floor Onboarding Card */}
       {hydrated && portfolio.machineCount === 0 && !isDrawerOpen && (
         <div className="pointer-events-none fixed inset-x-0 bottom-8 z-20 flex justify-center px-4">
-          <div className="pointer-events-auto max-w-md rounded-2xl border border-zinc-800 bg-zinc-950/90 p-5 text-center shadow-2xl backdrop-blur-md">
-            <h2 className="text-sm font-semibold text-zinc-100">
+          <div
+            className={`pointer-events-auto max-w-md rounded-2xl border p-5 text-center shadow-2xl backdrop-blur-md ${
+              isLight
+                ? 'border-slate-200 bg-white/90 text-slate-900'
+                : 'border-zinc-800 bg-zinc-950/90 text-zinc-100'
+            }`}
+          >
+            <h2 className="text-sm font-semibold">
               Your Minting Floor Is Empty
             </h2>
-            <p className="mt-1 text-xs text-zinc-400">
+            <p className={`mt-1 text-xs ${isLight ? 'text-slate-600' : 'text-zinc-400'}`}>
               Add an IDX or US stock holding to spawn a leveled 3D dividend
               machine, or load the 5-machine demo factory.
             </p>
@@ -285,7 +311,11 @@ export default function HomePage() {
               <button
                 type="button"
                 onClick={handleSeedDemo}
-                className="rounded-lg border border-zinc-700 bg-zinc-900 px-3.5 py-1.5 text-xs font-medium text-zinc-200 hover:border-zinc-500"
+                className={`rounded-lg border px-3.5 py-1.5 text-xs font-medium ${
+                  isLight
+                    ? 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200'
+                    : 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-zinc-500'
+                }`}
               >
                 Load Demo Factory
               </button>
@@ -300,23 +330,43 @@ export default function HomePage() {
           aria-label="Selected machine inspector"
           className="pointer-events-none fixed inset-x-0 bottom-4 z-20 flex justify-center px-3 sm:px-4"
         >
-          <div className="pointer-events-auto w-full max-w-lg rounded-2xl border border-zinc-800/90 bg-zinc-950/90 px-4 py-3 text-zinc-100 shadow-2xl backdrop-blur-md">
+          <div
+            className={`pointer-events-auto w-full max-w-lg rounded-2xl border px-4 py-3 shadow-2xl backdrop-blur-md ${
+              isLight
+                ? 'border-slate-200/90 bg-white/90 text-slate-900'
+                : 'border-zinc-800/90 bg-zinc-950/90 text-zinc-100'
+            }`}
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <span className="font-mono text-sm font-bold text-zinc-50">
+                <span
+                  className={`font-mono text-sm font-bold ${
+                    isLight ? 'text-slate-900' : 'text-zinc-50'
+                  }`}
+                >
                   {selectedMetric.holding.ticker}
                 </span>
                 <span
                   className="rounded-full border px-2 py-0.5 text-[11px] font-medium"
                   style={{
-                    borderColor: `${selectedMetric.tier.accent}55`,
-                    backgroundColor: `${selectedMetric.tier.color}30`,
-                    color: selectedMetric.tier.accent,
+                    borderColor: `${selectedMetric.tier.accent}77`,
+                    backgroundColor: isLight
+                      ? `${selectedMetric.tier.color}1A`
+                      : `${selectedMetric.tier.color}30`,
+                    color: isLight
+                      ? selectedMetric.tier.color
+                      : selectedMetric.tier.accent,
                   }}
                 >
                   Lv.{selectedMetric.tier.level} {selectedMetric.tier.name}
                 </span>
-                <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] uppercase text-zinc-300">
+                <span
+                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] uppercase ${
+                    isLight
+                      ? 'bg-slate-200 text-slate-700'
+                      : 'bg-zinc-800 text-zinc-300'
+                  }`}
+                >
                   {selectedMetric.priceSource}
                 </span>
               </div>
@@ -325,14 +375,22 @@ export default function HomePage() {
                 <button
                   type="button"
                   onClick={() => setIsDrawerOpen(true)}
-                  className="rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-xs font-medium text-zinc-200 hover:border-zinc-500"
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${
+                    isLight
+                      ? 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200'
+                      : 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-zinc-500'
+                  }`}
                 >
                   Manage
                 </button>
                 <button
                   type="button"
                   onClick={() => setSelectedHoldingId(null)}
-                  className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25"
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${
+                    isLight
+                      ? 'border-emerald-600/30 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                      : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                  }`}
                 >
                   Overview Camera
                 </button>
@@ -341,26 +399,50 @@ export default function HomePage() {
 
             <div className="mt-2 grid grid-cols-3 gap-2 font-mono text-xs tabular-nums">
               <div>
-                <span className="block font-sans text-[10px] text-zinc-400">
+                <span
+                  className={`block font-sans text-[10px] ${
+                    isLight ? 'text-slate-500' : 'text-zinc-400'
+                  }`}
+                >
                   Position Equity
                 </span>
-                <span className="font-semibold text-zinc-100">
+                <span
+                  className={`font-semibold ${
+                    isLight ? 'text-slate-900' : 'text-zinc-100'
+                  }`}
+                >
                   {formatIDR(selectedMetric.equityIDR, { compact: true })}
                 </span>
               </div>
               <div>
-                <span className="block font-sans text-[10px] text-zinc-400">
+                <span
+                  className={`block font-sans text-[10px] ${
+                    isLight ? 'text-slate-500' : 'text-zinc-400'
+                  }`}
+                >
                   Annual Yield ({selectedMetric.effectiveYieldPct.toFixed(2)}%)
                 </span>
-                <span className="font-semibold text-emerald-300">
+                <span
+                  className={`font-semibold ${
+                    isLight ? 'text-emerald-700' : 'text-emerald-300'
+                  }`}
+                >
                   {formatIDR(selectedMetric.annualDividendIDR, { compact: true })}/yr
                 </span>
               </div>
               <div>
-                <span className="block font-sans text-[10px] text-zinc-400">
+                <span
+                  className={`block font-sans text-[10px] ${
+                    isLight ? 'text-slate-500' : 'text-zinc-400'
+                  }`}
+                >
                   Mint Rate
                 </span>
-                <span className="font-semibold text-emerald-200">
+                <span
+                  className={`font-semibold ${
+                    isLight ? 'text-emerald-700' : 'text-emerald-200'
+                  }`}
+                >
                   +{formatIDR(selectedMetric.perSecondIDR, {
                     decimals: selectedMetric.perSecondIDR < 0.01 ? 4 : 2,
                   })}
@@ -371,7 +453,11 @@ export default function HomePage() {
 
             {/* Tier Upgrade Progress Bar */}
             <div className="mt-2.5">
-              <div className="flex items-center justify-between text-[10px] text-zinc-400">
+              <div
+                className={`flex items-center justify-between text-[10px] ${
+                  isLight ? 'text-slate-500' : 'text-zinc-400'
+                }`}
+              >
                 <span>
                   {selectedMetric.shares.toLocaleString('id-ID')} shares @{' '}
                   {formatIDR(selectedMetric.effectivePriceIDR)}
@@ -386,7 +472,11 @@ export default function HomePage() {
                     : 'Max Tier Reached'}
                 </span>
               </div>
-              <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+              <div
+                className={`mt-1 h-1.5 w-full overflow-hidden rounded-full ${
+                  isLight ? 'bg-slate-200' : 'bg-zinc-800'
+                }`}
+              >
                 <div
                   className="h-full rounded-full transition-all duration-300"
                   style={{
@@ -406,6 +496,7 @@ export default function HomePage() {
         onClose={() => setIsDrawerOpen(false)}
         holdingsMetrics={portfolio.holdings}
         selectedHoldingId={selectedHoldingId}
+        theme={theme}
         onSelectHolding={(id) => {
           setSelectedHoldingId(id);
           setIsDrawerOpen(false);

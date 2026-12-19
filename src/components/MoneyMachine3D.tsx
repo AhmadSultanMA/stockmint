@@ -1,17 +1,183 @@
 'use client';
 
-import { Html } from '@react-three/drei';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
-import { useEffect, useRef, useState } from 'react';
-import type { Group, Mesh } from 'three';
-import type { HoldingMetrics, LevelTierId } from '@/lib/types';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CanvasTexture,
+  LinearFilter,
+  SRGBColorSpace,
+  type Group,
+  type Mesh,
+} from 'three';
+import type { HoldingMetrics, LevelTierId, ThemeMode } from '@/lib/types';
 import { formatIDR, getVisualDripRate } from '@/lib/yield-math';
 
 export interface MoneyMachine3DProps {
   metric: HoldingMetrics;
   position: [number, number, number];
   isSelected: boolean;
+  theme: ThemeMode;
   onSelect: (holdingId: string) => void;
+}
+
+interface MachineBadgeProps {
+  ticker: string;
+  level: LevelTierId;
+  tierAccent: string;
+  tierColor: string;
+  rateLabel: string;
+  isSelected: boolean;
+  theme: ThemeMode;
+  positionY: number;
+}
+
+function drawRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+/**
+ * Native Three.js Sprite + CanvasTexture telemetry badge.
+ * Avoids nested ReactDOM roots (fixes React 19 concurrent unmount error from drei <Html>).
+ */
+function MachineBadgeSprite({
+  ticker,
+  level,
+  tierAccent,
+  tierColor,
+  rateLabel,
+  isSelected,
+  theme,
+  positionY,
+}: MachineBadgeProps) {
+  const texture = useMemo(() => {
+    const canvas = document.createElement('canvas');
+    const width = 512;
+    const height = 192;
+    canvas.width = width;
+    canvas.height = height;
+
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const isLight = theme === 'light';
+      ctx.clearRect(0, 0, width, height);
+
+      // Card background
+      const pad = 16;
+      const cardW = width - pad * 2;
+      const cardH = height - pad * 2;
+      drawRoundedRect(ctx, pad, pad, cardW, cardH, 28);
+      ctx.fillStyle = isSelected
+        ? isLight
+          ? 'rgba(255, 255, 255, 0.98)'
+          : 'rgba(9, 9, 11, 0.96)'
+        : isLight
+          ? 'rgba(255, 255, 255, 0.92)'
+          : 'rgba(9, 9, 11, 0.86)';
+      ctx.fill();
+
+      // Card border
+      ctx.lineWidth = isSelected ? 6 : 4;
+      ctx.strokeStyle = isSelected
+        ? '#10b981'
+        : isLight
+          ? 'rgba(148, 163, 184, 0.7)'
+          : 'rgba(63, 63, 70, 0.9)';
+      ctx.stroke();
+
+      // Row 1: Ticker + Level pill measured together for centered layout
+      ctx.font = '700 44px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      const tickerText = ticker.slice(0, 12);
+      const tickerMetrics = ctx.measureText(tickerText);
+      const pillText = `Lv.${level}`;
+      ctx.font = '700 28px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      const pillTextWidth = ctx.measureText(pillText).width;
+      const pillPadX = 18;
+      const pillW = pillTextWidth + pillPadX * 2;
+      const pillH = 44;
+      const gap = 16;
+      const rowTotalW = tickerMetrics.width + gap + pillW;
+      const rowStartX = (width - rowTotalW) / 2;
+      const rowCenterY = 76;
+
+      ctx.font = '700 44px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = isLight ? '#0f172a' : '#fafafa';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(tickerText, rowStartX, rowCenterY);
+
+      const pillX = rowStartX + tickerMetrics.width + gap;
+      const pillY = rowCenterY - pillH / 2;
+      drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 12);
+      ctx.fillStyle = isLight ? `${tierColor}22` : `${tierColor}55`;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = isLight ? `${tierColor}88` : `${tierAccent}66`;
+      ctx.stroke();
+
+      ctx.font = '700 28px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = isLight ? tierColor : tierAccent;
+      ctx.textAlign = 'center';
+      ctx.fillText(pillText, pillX + pillW / 2, rowCenterY + 1);
+
+      // Row 2: Live rate label
+      ctx.font = '600 32px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+      ctx.fillStyle = rateLabel.includes('idle')
+        ? isLight
+          ? '#64748b'
+          : '#a1a1aa'
+        : isLight
+          ? '#059669'
+          : '#6ee7b7';
+      ctx.textAlign = 'center';
+      ctx.fillText(rateLabel, width / 2, 132);
+    }
+
+    const tex = new CanvasTexture(canvas);
+    tex.colorSpace = SRGBColorSpace;
+    tex.minFilter = LinearFilter;
+    tex.magFilter = LinearFilter;
+    tex.needsUpdate = true;
+    return tex;
+  }, [ticker, level, tierAccent, tierColor, rateLabel, isSelected, theme]);
+
+  useEffect(() => {
+    return () => {
+      texture.dispose();
+    };
+  }, [texture]);
+
+  return (
+    <sprite
+      position={[0, positionY, 0]}
+      scale={[2.2, 0.82, 1]}
+      renderOrder={20}
+    >
+      <spriteMaterial
+        map={texture}
+        transparent
+        depthTest={false}
+        depthWrite={false}
+        sizeAttenuation
+      />
+    </sprite>
+  );
 }
 
 /**
@@ -38,6 +204,7 @@ export function MoneyMachine3D({
   metric,
   position,
   isSelected,
+  theme,
   onSelect,
 }: MoneyMachine3DProps) {
   const [hovered, setHovered] = useState(false);
@@ -106,8 +273,22 @@ export function MoneyMachine3D({
   };
 
   const nozzle = getMachineNozzleOffset(level);
-  const labelHeight = level === 5 ? 3.25 : level === 4 ? 2.75 : level === 3 ? 2.5 : 2.15;
-  const ringEmissiveIntensity = isSelected ? 1.6 : hovered ? 1.1 : isActive ? 0.55 : 0.15;
+  const labelHeight =
+    level === 5
+      ? 3.95
+      : level === 4
+        ? 3.4
+        : level === 3
+          ? 3.25
+          : 2.55;
+  const ringEmissiveIntensity = isSelected ? 1.5 : hovered ? 1.05 : isActive ? 0.5 : 0.12;
+  const isLight = theme === 'light';
+  const rateLabel =
+    effectiveYieldPct > 0
+      ? `+${formatIDR(perSecondIDR, {
+          decimals: perSecondIDR < 0.01 ? 4 : perSecondIDR < 1 ? 3 : 2,
+        })}/s`
+      : '0% yield · idle';
 
   return (
     <group
@@ -119,7 +300,11 @@ export function MoneyMachine3D({
       {/* Industrial Plinth Base */}
       <mesh position={[0, 0.14, 0]} receiveShadow castShadow>
         <cylinderGeometry args={[1.35, 1.48, 0.28, 24]} />
-        <meshStandardMaterial color="#18181b" metalness={0.65} roughness={0.4} />
+        <meshStandardMaterial
+          color={isLight ? '#cbd5e1' : '#18181b'}
+          metalness={isLight ? 0.35 : 0.65}
+          roughness={isLight ? 0.5 : 0.4}
+        />
       </mesh>
 
       {/* Status Selection / Activity Ring */}
@@ -136,7 +321,11 @@ export function MoneyMachine3D({
       {/* Front Collection Tray */}
       <mesh position={[0, 0.22, nozzle[2] + 0.36]} receiveShadow castShadow>
         <boxGeometry args={[0.92, 0.16, 0.68]} />
-        <meshStandardMaterial color="#27272a" metalness={0.5} roughness={0.45} />
+        <meshStandardMaterial
+          color={isLight ? '#94a3b8' : '#27272a'}
+          metalness={isLight ? 0.3 : 0.5}
+          roughness={0.45}
+        />
       </mesh>
 
       {/* Output Chute */}
@@ -329,44 +518,17 @@ export function MoneyMachine3D({
         </group>
       )}
 
-      {/* Floating 3D HTML Telemetry Badge (zero external font CDN requests) */}
-      <Html
-        position={[0, labelHeight, 0]}
-        center
-        distanceFactor={11}
-        zIndexRange={[10, 0]}
-        style={{ pointerEvents: 'none' }}
-      >
-        <div
-          className={`select-none whitespace-nowrap rounded-lg border px-2.5 py-1 text-center shadow-lg backdrop-blur-md transition ${
-            isSelected
-              ? 'border-emerald-400/80 bg-zinc-950/95 ring-1 ring-emerald-400/40'
-              : 'border-zinc-700/80 bg-zinc-950/80'
-          }`}
-        >
-          <div className="flex items-center justify-center gap-1.5">
-            <span className="font-mono text-xs font-bold tracking-tight text-zinc-50">
-              {holding.ticker}
-            </span>
-            <span
-              className="rounded px-1 py-0.5 font-mono text-[10px] font-semibold"
-              style={{
-                backgroundColor: `${tier.color}40`,
-                color: tier.accent,
-              }}
-            >
-              Lv.{level}
-            </span>
-          </div>
-          <div className="mt-0.5 font-mono text-[10px] tabular-nums text-emerald-300">
-            {effectiveYieldPct > 0
-              ? `+${formatIDR(perSecondIDR, {
-                  decimals: perSecondIDR < 0.01 ? 4 : perSecondIDR < 1 ? 3 : 2,
-                })}/s`
-              : '0% yield · idle'}
-          </div>
-        </div>
-      </Html>
+      {/* Floating 3D Sprite Telemetry Badge (React 19 safe, zero nested root unmount errors) */}
+      <MachineBadgeSprite
+        ticker={holding.ticker}
+        level={level}
+        tierAccent={tier.accent}
+        tierColor={tier.color}
+        rateLabel={rateLabel}
+        isSelected={isSelected}
+        theme={theme}
+        positionY={labelHeight}
+      />
     </group>
   );
 }

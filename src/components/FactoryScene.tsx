@@ -11,12 +11,13 @@ import {
 } from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { MoneyMachine3D, getMachineNozzleOffset } from './MoneyMachine3D';
-import type { HoldingMetrics } from '@/lib/types';
+import type { HoldingMetrics, ThemeMode } from '@/lib/types';
 import { getVisualDripRate } from '@/lib/yield-math';
 
 export interface FactorySceneProps {
   holdingsMetrics: readonly HoldingMetrics[];
   selectedHoldingId: string | null;
+  theme: ThemeMode;
   onSelectHolding: (holdingId: string | null) => void;
 }
 
@@ -385,9 +386,11 @@ function detectWebGLSupport(): boolean {
 export function FactoryScene({
   holdingsMetrics,
   selectedHoldingId,
+  theme,
   onSelectHolding,
 }: FactorySceneProps) {
   const [webglSupported] = useState<boolean>(() => detectWebGLSupport());
+  const isLight = theme === 'light';
 
   useEffect(() => {
     return () => {
@@ -412,12 +415,26 @@ export function FactoryScene({
 
   if (!webglSupported) {
     return (
-      <div className="flex h-full w-full items-center justify-center bg-zinc-950 p-6 text-center">
-        <div className="max-w-md rounded-2xl border border-zinc-800 bg-zinc-900/80 p-6">
-          <h2 className="text-base font-semibold text-zinc-100">
+      <div
+        className={`flex h-full w-full items-center justify-center p-6 text-center ${
+          isLight ? 'bg-slate-100' : 'bg-zinc-950'
+        }`}
+      >
+        <div
+          className={`max-w-md rounded-2xl border p-6 ${
+            isLight
+              ? 'border-slate-200 bg-white/90 text-slate-900'
+              : 'border-zinc-800 bg-zinc-900/80 text-zinc-100'
+          }`}
+        >
+          <h2 className="text-base font-semibold">
             3D WebGL View Unavailable
           </h2>
-          <p className="mt-2 text-xs text-zinc-400">
+          <p
+            className={`mt-2 text-xs ${
+              isLight ? 'text-slate-600' : 'text-zinc-400'
+            }`}
+          >
             Your browser or device does not currently expose WebGL hardware
             acceleration. Your live IDR dividend counter and holdings drawer
             remain fully operational above.
@@ -430,21 +447,33 @@ export function FactoryScene({
   return (
     <div className="h-full w-full">
       <Canvas
-        shadows
+        shadows="percentage"
         dpr={[1, 1.75]}
         gl={{ antialias: true, powerPreference: 'high-performance' }}
         camera={{ position: [0, 7.2, 11], fov: 44, near: 0.1, far: 140 }}
         onPointerMissed={() => onSelectHolding(null)}
       >
-        <color attach="background" args={['#09090b']} />
-        <fog attach="fog" args={['#09090b', 22, 58]} />
+        <color
+          attach="background"
+          args={[isLight ? '#eef2f6' : '#09090b']}
+        />
+        <fog
+          attach="fog"
+          args={[isLight ? '#eef2f6' : '#09090b', 24, 62]}
+        />
 
         {/* Studio Industrial Lighting (zero external HDRI fetches) */}
-        <ambientLight intensity={0.65} />
-        <hemisphereLight args={['#cbd5e1', '#09090b', 0.75]} />
+        <ambientLight intensity={isLight ? 1.15 : 0.78} />
+        <hemisphereLight
+          args={
+            isLight
+              ? ['#ffffff', '#cbd5e1', 1.15]
+              : ['#e2e8f0', '#18181b', 0.9]
+          }
+        />
         <directionalLight
           position={[9, 16, 11]}
-          intensity={1.65}
+          intensity={isLight ? 1.85 : 1.75}
           castShadow
           shadow-mapSize-width={1024}
           shadow-mapSize-height={1024}
@@ -455,8 +484,16 @@ export function FactoryScene({
           shadow-camera-top={16}
           shadow-camera-bottom={-16}
         />
-        <pointLight position={[-8, 6, -6]} intensity={0.8} color="#2dd4bf" />
-        <pointLight position={[8, 5, 6]} intensity={0.65} color="#f59e0b" />
+        <pointLight
+          position={[-8, 6, -6]}
+          intensity={isLight ? 0.55 : 0.95}
+          color={isLight ? '#38bdf8' : '#2dd4bf'}
+        />
+        <pointLight
+          position={[8, 5, 6]}
+          intensity={isLight ? 0.5 : 0.75}
+          color="#f59e0b"
+        />
 
         {/* Factory Floor & Precision Grid */}
         <mesh
@@ -466,13 +503,17 @@ export function FactoryScene({
         >
           <planeGeometry args={[96, 96]} />
           <meshStandardMaterial
-            color="#0c0d10"
-            metalness={0.35}
-            roughness={0.78}
+            color={isLight ? '#e2e8f0' : '#0c0d10'}
+            metalness={isLight ? 0.08 : 0.35}
+            roughness={isLight ? 0.88 : 0.78}
           />
         </mesh>
         <gridHelper
-          args={[64, 32, '#1f2937', '#14161b']}
+          args={
+            isLight
+              ? [64, 32, '#94a3b8', '#cbd5e1']
+              : [64, 32, '#1f2937', '#14161b']
+          }
           position={[0, 0.01, 0]}
         />
 
@@ -483,6 +524,7 @@ export function FactoryScene({
             metric={metric}
             position={positions[idx] ?? [0, 0, 0]}
             isSelected={selectedHoldingId === metric.holding.id}
+            theme={theme}
             onSelect={(id) => onSelectHolding(id)}
           />
         ))}

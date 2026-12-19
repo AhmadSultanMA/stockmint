@@ -26,6 +26,7 @@ yarn-error.log*
 
 # Local planning
 PLAN.md
+AGENTS.md
 
 # OS / Editor
 .DS_Store
