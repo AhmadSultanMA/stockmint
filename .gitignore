@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+
+# Next.js & build artifacts
+.next/
+out/
+build/
+dist/
+*.tsbuildinfo
+next-env.d.ts
+
+# Environment & secrets
+.env
+.env.*
+.env*.local
+!.env.example
+*.pem
+*.key
+credentials.json
+secrets/
+
+# Logs & debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Local planning
+PLAN.md
+
+# OS / Editor
+.DS_Store
+Thumbs.db
