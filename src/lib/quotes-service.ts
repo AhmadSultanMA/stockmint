@@ -1108,3 +1108,80 @@ export async function deleteQuoteSymbol(
   const storage = await store.delete(normalized);
   return { symbol: normalized, storage };
 }
+
+export interface TickerSearchResult {
+  symbol: string;
+  name: string;
+  exchange: string;
+  market: 'IDX' | 'US' | 'GLOBAL';
+  quoteType: string;
+}
+
+/**
+ * Live ticker search across ALL IDX, US, and Global stocks/ETFs.
+ * Uses Yahoo Finance's public search API with a short timeout and filters to EQUITY / ETF.
+ */
+export async function searchAllTickers(
+  query: string,
+  options?: { fetchFn?: FetchLike; limit?: number }
+): Promise<TickerSearchResult[]> {
+  const trimmed = query.trim();
+  if (trimmed.length < 1) {
+    return [];
+  }
+
+  const fetchFn = options?.fetchFn ?? fetch;
+  const limit = Math.min(20, Math.max(1, options?.limit ?? 12));
+  const url = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(
+    trimmed
+  )}&quotesCount=${limit}&newsCount=0&enableFuzzyQuery=false`;
+
+  const payload = await fetchJsonWithTimeout(url, fetchFn);
+  if (!isRecord(payload) || !Array.isArray(payload.quotes)) {
+    return [];
+  }
+
+  const seen = new Set<string>();
+  const results: TickerSearchResult[] = [];
+
+  for (const raw of payload.quotes) {
+    if (!isRecord(raw)) {
+      continue;
+    }
+    const symbol = typeof raw.symbol === 'string' ? raw.symbol.trim().toUpperCase() : '';
+    const quoteType = typeof raw.quoteType === 'string' ? raw.quoteType.toUpperCase() : '';
+    if (!symbol || !SYMBOL_REGEX.test(symbol) || seen.has(symbol)) {
+      continue;
+    }
+    if (quoteType && quoteType !== 'EQUITY' && quoteType !== 'ETF') {
+      continue;
+    }
+
+    seen.add(symbol);
+    const exchange =
+      typeof raw.exchDisp === 'string'
+        ? raw.exchDisp
+        : typeof raw.exchange === 'string'
+          ? raw.exchange
+          : '';
+    const name =
+      typeof raw.shortname === 'string' && raw.shortname.trim()
+        ? raw.shortname.trim()
+        : typeof raw.longname === 'string' && raw.longname.trim()
+          ? raw.longname.trim()
+          : symbol;
+
+    const market: 'IDX' | 'US' | 'GLOBAL' = symbol.endsWith('.JK')
+      ? 'IDX'
+      : exchange.toUpperCase().includes('NASDAQ') ||
+          exchange.toUpperCase().includes('NYSE') ||
+          exchange.toUpperCase().includes('ARCA') ||
+          !symbol.includes('.')
+        ? 'US'
+        : 'GLOBAL';
+
+    results.push({ symbol, name, exchange, market, quoteType: quoteType || 'EQUITY' });
+  }
+
+  return results;
+}

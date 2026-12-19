@@ -105,7 +105,6 @@ export interface PortfolioMetrics {
  */
 export interface LocalStorageState {
   holdings: Holding[];
-  demoMode: boolean;
   quotesCache: Record<string, DailyQuoteDTO>;
   lastSyncedAt: string | null;
   theme?: ThemeMode;

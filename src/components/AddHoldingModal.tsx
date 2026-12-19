@@ -12,13 +12,24 @@ import {
 } from '@/lib/types';
 import { formatIDR } from '@/lib/yield-math';
 
+interface SearchResultItem {
+  symbol: string;
+  name: string;
+  exchange: string;
+  market: Market;
+  quoteType: string;
+}
+
 export interface AddHoldingModalProps {
   isOpen: boolean;
   onClose: () => void;
   catalogQuotes: readonly DailyQuoteDTO[];
   isLoadingCatalog: boolean;
   theme: ThemeMode;
-  onAddHolding: (input: NewHoldingInput, selectedQuote: DailyQuoteDTO) => void;
+  onAddHolding: (
+    input: NewHoldingInput,
+    selectedQuote: DailyQuoteDTO | null
+  ) => void;
   onDeleteCatalogQuote: (
     symbol: string,
     password: string
@@ -43,7 +54,10 @@ export function AddHoldingModal({
 }: AddHoldingModalProps) {
   const [marketFilter, setMarketFilter] = useState<'ALL' | 'IDX' | 'US'>('ALL');
   const [search, setSearch] = useState('');
+  const [remoteResults, setRemoteResults] = useState<SearchResultItem[]>([]);
+  const [isSearchingRemote, setIsSearchingRemote] = useState(false);
   const [selectedSymbol, setSelectedSymbol] = useState<string>('');
+  const [selectedMeta, setSelectedMeta] = useState<SearchResultItem | null>(null);
   const [quantity, setQuantity] = useState('10');
   const [error, setError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
@@ -68,7 +82,58 @@ export function AddHoldingModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, onClose]);
 
-  const filteredQuotes = useMemo(() => {
+  // Debounced live search across ALL IDX, US, and Global stocks/ETFs
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+    const trimmed = search.trim();
+    if (trimmed.length < 2) {
+      const clearTimer = window.setTimeout(() => {
+        setRemoteResults([]);
+        setIsSearchingRemote(false);
+      }, 0);
+      return () => window.clearTimeout(clearTimer);
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setIsSearchingRemote(true);
+      try {
+        const res = await fetch(
+          `/api/quotes?search=${encodeURIComponent(trimmed)}`,
+          { signal: controller.signal }
+        );
+        if (!res.ok) {
+          return;
+        }
+        const payload = (await res.json()) as { results?: SearchResultItem[] };
+        if (Array.isArray(payload.results)) {
+          setRemoteResults(payload.results);
+        }
+      } catch {
+        // Ignore aborted or offline search requests
+      } finally {
+        setIsSearchingRemote(false);
+      }
+    }, 280);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isOpen, search]);
+
+  const catalogBySymbol = useMemo(() => {
+    const map = new Map<string, DailyQuoteDTO>();
+    for (const item of catalogQuotes) {
+      map.set(item.symbol, item);
+    }
+    return map;
+  }, [catalogQuotes]);
+
+  // Combine cached daily quotes + live search results so ALL stocks are discoverable
+  const filteredCatalog = useMemo(() => {
     const q = search.trim().toUpperCase();
     return catalogQuotes.filter((item) => {
       const m = inferMarket(item.symbol);
@@ -85,19 +150,40 @@ export function AddHoldingModal({
     });
   }, [catalogQuotes, marketFilter, search]);
 
-  const selectedQuote = useMemo(() => {
-    if (selectedSymbol) {
-      const found = catalogQuotes.find((q) => q.symbol === selectedSymbol);
-      if (found) {
-        return found;
-      }
+  const filteredRemoteOnly = useMemo(() => {
+    if (search.trim().length < 2) {
+      return [];
     }
-    return filteredQuotes[0] ?? null;
-  }, [catalogQuotes, filteredQuotes, selectedSymbol]);
+    return remoteResults.filter((item) => {
+      if (catalogBySymbol.has(item.symbol)) {
+        return false;
+      }
+      if (marketFilter === 'IDX' && item.market !== 'IDX') {
+        return false;
+      }
+      if (marketFilter === 'US' && item.market !== 'US') {
+        return false;
+      }
+      return true;
+    });
+  }, [remoteResults, catalogBySymbol, marketFilter, search]);
 
-  const selectedMarket: Market = selectedQuote
-    ? inferMarket(selectedQuote.symbol)
+  const activeSymbol =
+    selectedSymbol ||
+    filteredCatalog[0]?.symbol ||
+    filteredRemoteOnly[0]?.symbol ||
+    '';
+
+  const selectedQuote = activeSymbol
+    ? catalogBySymbol.get(activeSymbol) ?? null
+    : null;
+
+  const selectedMarket: Market = activeSymbol
+    ? selectedMeta?.symbol === activeSymbol
+      ? selectedMeta.market
+      : inferMarket(activeSymbol)
     : 'IDX';
+
   const sharesPerLot = DEFAULT_SHARES_PER_LOT[selectedMarket];
 
   const preview = useMemo(() => {
@@ -129,8 +215,8 @@ export function AddHoldingModal({
     event.preventDefault();
     setError(null);
 
-    if (!selectedQuote) {
-      setError('Please select a ticker from the daily stock list.');
+    if (!activeSymbol) {
+      setError('Please search and select a stock ticker first.');
       return;
     }
 
@@ -146,7 +232,7 @@ export function AddHoldingModal({
 
     onAddHolding(
       {
-        ticker: selectedQuote.symbol,
+        ticker: activeSymbol,
         market: selectedMarket,
         lots: qtyNum,
         sharesPerLot,
@@ -155,7 +241,9 @@ export function AddHoldingModal({
     );
     setQuantity('10');
     setSearch('');
+    setRemoteResults([]);
     setSelectedSymbol('');
+    setSelectedMeta(null);
     onClose();
   };
 
@@ -180,6 +268,7 @@ export function AddHoldingModal({
       const removed = deleteTarget;
       if (selectedSymbol === removed) {
         setSelectedSymbol('');
+        setSelectedMeta(null);
       }
       setDeleteTarget(null);
       setDeletePassword('');
@@ -230,7 +319,7 @@ export function AddHoldingModal({
                 isLight ? 'text-slate-500' : 'text-zinc-400'
               }`}
             >
-              Price &amp; dividend yield load automatically from daily API quotes
+              Search any IDX, US, or Global stock — price &amp; yield fetch automatically
             </p>
           </div>
           <button
@@ -282,8 +371,8 @@ export function AddHoldingModal({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search ticker (e.g. BBCA, BBRI, AAPL, SCHD)…"
-              aria-label="Search ticker"
+              placeholder="Search any stock (e.g. GOTO, ANTM, BRPT, TSLA, NVDA)…"
+              aria-label="Search stock ticker"
               className={`w-full rounded-lg border px-3 py-2 font-mono text-sm uppercase focus:border-emerald-500 focus:outline-none ${
                 isLight
                   ? 'border-slate-300 bg-white text-slate-900 placeholder:normal-case placeholder:text-slate-400'
@@ -292,7 +381,7 @@ export function AddHoldingModal({
             />
           </div>
 
-          {/* Selectable List from Daily API Quotes */}
+          {/* Selectable List: Cached Daily Quotes + Live Global Search */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-[11px]">
               <span
@@ -300,116 +389,191 @@ export function AddHoldingModal({
                   isLight ? 'text-slate-500' : 'text-zinc-400'
                 }`}
               >
-                Available Daily Quotes ({filteredQuotes.length})
+                {search.trim().length >= 2
+                  ? `Search Results (${filteredCatalog.length + filteredRemoteOnly.length})`
+                  : `Cached Daily Quotes (${filteredCatalog.length})`}
               </span>
-              {isLoadingCatalog && (
-                <span className="font-mono text-emerald-500">Loading…</span>
+              {(isLoadingCatalog || isSearchingRemote) && (
+                <span className="font-mono text-emerald-500">Searching…</span>
               )}
             </div>
 
             <div
               role="listbox"
-              aria-label="Daily stock quote list"
-              className={`max-h-52 space-y-1 overflow-y-auto rounded-xl border p-1.5 ${
+              aria-label="Stock quote list"
+              className={`max-h-56 space-y-1 overflow-y-auto rounded-xl border p-1.5 ${
                 isLight
                   ? 'border-slate-200 bg-slate-50/70'
                   : 'border-zinc-800 bg-zinc-900/50'
               }`}
             >
-              {filteredQuotes.length === 0 ? (
+              {filteredCatalog.length === 0 && filteredRemoteOnly.length === 0 ? (
                 <p
                   className={`py-6 text-center text-xs ${
                     isLight ? 'text-slate-500' : 'text-zinc-500'
                   }`}
                 >
-                  No matching ticker in the daily quote list.
+                  {isSearchingRemote
+                    ? 'Searching global stock exchanges…'
+                    : 'No matching stocks found. Try another ticker or company name.'}
                 </p>
               ) : (
-                filteredQuotes.map((item) => {
-                  const isActive = selectedQuote?.symbol === item.symbol;
-                  const market = inferMarket(item.symbol);
-                  return (
-                    <div
-                      key={item.symbol}
-                      role="option"
-                      aria-selected={isActive}
-                      className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 transition ${
-                        isActive
-                          ? isLight
-                            ? 'border-emerald-500 bg-emerald-50 text-slate-900'
-                            : 'border-emerald-500/70 bg-emerald-950/40 text-zinc-50'
-                          : isLight
-                            ? 'border-transparent bg-white text-slate-800 hover:border-slate-200'
-                            : 'border-transparent bg-zinc-950/70 text-zinc-200 hover:border-zinc-700'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setSelectedSymbol(item.symbol)}
-                        className="flex flex-1 items-center justify-between gap-2 text-left focus:outline-none"
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-sm font-bold">
-                            {item.symbol}
-                          </span>
-                          <span
-                            className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                              isLight
-                                ? 'bg-slate-200 text-slate-700'
-                                : 'bg-zinc-800 text-zinc-300'
-                            }`}
-                          >
-                            {market}
-                          </span>
-                          <span
-                            className={`rounded px-1.5 py-0.5 font-mono text-[9px] uppercase ${
-                              item.source === 'live'
-                                ? isLight
-                                  ? 'bg-emerald-100 text-emerald-700'
-                                  : 'bg-emerald-500/20 text-emerald-300'
-                                : isLight
-                                  ? 'bg-slate-100 text-slate-500'
-                                  : 'bg-zinc-800 text-zinc-400'
-                            }`}
-                          >
-                            {item.source}
-                          </span>
-                        </div>
-
-                        <div className="text-right font-mono text-xs tabular-nums">
-                          <div className="font-semibold">
-                            {formatIDR(item.priceIDR)}
-                          </div>
-                          <div
-                            className={`text-[10px] ${
-                              isLight ? 'text-emerald-700' : 'text-emerald-300'
-                            }`}
-                          >
-                            Yield {item.dividendYieldPct.toFixed(2)}%
-                          </div>
-                        </div>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDeleteTarget(item.symbol);
-                          setDeletePassword('');
-                          setDeleteFeedback(null);
-                        }}
-                        aria-label={`Delete ${item.symbol} from list`}
-                        title={`Delete ${item.symbol}`}
-                        className={`shrink-0 rounded-md border px-2 py-1 text-[10px] font-semibold transition ${
-                          isLight
-                            ? 'border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100'
-                            : 'border-rose-500/30 bg-rose-950/30 text-rose-300 hover:bg-rose-950/60'
+                <>
+                  {filteredCatalog.map((item) => {
+                    const isActive = activeSymbol === item.symbol;
+                    const market = inferMarket(item.symbol);
+                    return (
+                      <div
+                        key={item.symbol}
+                        role="option"
+                        aria-selected={isActive}
+                        className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 transition ${
+                          isActive
+                            ? isLight
+                              ? 'border-emerald-500 bg-emerald-50 text-slate-900'
+                              : 'border-emerald-500/70 bg-emerald-950/40 text-zinc-50'
+                            : isLight
+                              ? 'border-transparent bg-white text-slate-800 hover:border-slate-200'
+                              : 'border-transparent bg-zinc-950/70 text-zinc-200 hover:border-zinc-700'
                         }`}
                       >
-                        Delete
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedSymbol(item.symbol);
+                            setSelectedMeta(null);
+                          }}
+                          className="flex flex-1 items-center justify-between gap-2 text-left focus:outline-none"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-sm font-bold">
+                              {item.symbol}
+                            </span>
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                isLight
+                                  ? 'bg-slate-200 text-slate-700'
+                                  : 'bg-zinc-800 text-zinc-300'
+                              }`}
+                            >
+                              {market}
+                            </span>
+                            <span
+                              className={`rounded px-1.5 py-0.5 font-mono text-[9px] uppercase ${
+                                item.source === 'live'
+                                  ? isLight
+                                    ? 'bg-emerald-100 text-emerald-700'
+                                    : 'bg-emerald-500/20 text-emerald-300'
+                                  : isLight
+                                    ? 'bg-slate-100 text-slate-500'
+                                    : 'bg-zinc-800 text-zinc-400'
+                              }`}
+                            >
+                              {item.source}
+                            </span>
+                          </div>
+
+                          <div className="text-right font-mono text-xs tabular-nums">
+                            <div className="font-semibold">
+                              {formatIDR(item.priceIDR)}
+                            </div>
+                            <div
+                              className={`text-[10px] ${
+                                isLight ? 'text-emerald-700' : 'text-emerald-300'
+                              }`}
+                            >
+                              Yield {item.dividendYieldPct.toFixed(2)}%
+                            </div>
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDeleteTarget(item.symbol);
+                            setDeletePassword('');
+                            setDeleteFeedback(null);
+                          }}
+                          aria-label={`Delete ${item.symbol} from list`}
+                          title={`Delete ${item.symbol}`}
+                          className={`shrink-0 rounded-md border px-2 py-1 text-[10px] font-semibold transition ${
+                            isLight
+                              ? 'border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100'
+                              : 'border-rose-500/30 bg-rose-950/30 text-rose-300 hover:bg-rose-950/60'
+                          }`}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    );
+                  })}
+
+                  {filteredRemoteOnly.map((item) => {
+                    const isActive = activeSymbol === item.symbol;
+                    return (
+                      <button
+                        key={item.symbol}
+                        type="button"
+                        role="option"
+                        aria-selected={isActive}
+                        onClick={() => {
+                          setSelectedSymbol(item.symbol);
+                          setSelectedMeta(item);
+                        }}
+                        className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition ${
+                          isActive
+                            ? isLight
+                              ? 'border-emerald-500 bg-emerald-50 text-slate-900'
+                              : 'border-emerald-500/70 bg-emerald-950/40 text-zinc-50'
+                            : isLight
+                              ? 'border-transparent bg-white text-slate-800 hover:border-slate-200'
+                              : 'border-transparent bg-zinc-950/70 text-zinc-200 hover:border-zinc-700'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono text-sm font-bold">
+                              {item.symbol}
+                            </span>
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                isLight
+                                  ? 'bg-slate-200 text-slate-700'
+                                  : 'bg-zinc-800 text-zinc-300'
+                              }`}
+                            >
+                              {item.market}
+                            </span>
+                            <span
+                              className={`rounded px-1.5 py-0.5 font-mono text-[9px] uppercase ${
+                                isLight
+                                  ? 'bg-sky-100 text-sky-700'
+                                  : 'bg-sky-500/20 text-sky-300'
+                              }`}
+                            >
+                              Live fetch
+                            </span>
+                          </div>
+                          <p
+                            className={`truncate text-[11px] ${
+                              isLight ? 'text-slate-500' : 'text-zinc-400'
+                            }`}
+                          >
+                            {item.name}
+                          </p>
+                        </div>
+
+                        <span
+                          className={`shrink-0 text-[10px] font-medium ${
+                            isLight ? 'text-slate-500' : 'text-zinc-400'
+                          }`}
+                        >
+                          {item.exchange || item.quoteType}
+                        </span>
                       </button>
-                    </div>
-                  );
-                })
+                    );
+                  })}
+                </>
               )}
             </div>
 
@@ -534,7 +698,7 @@ export function AddHoldingModal({
           </div>
 
           {/* Automatic Calculation Preview */}
-          {selectedQuote && (
+          {activeSymbol && (
             <div
               className={`rounded-xl border p-3 text-xs ${
                 isLight
@@ -543,64 +707,75 @@ export function AddHoldingModal({
               }`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-mono font-bold">
-                  {selectedQuote.symbol}
-                </span>
-                <span
-                  className="rounded-full border px-2 py-0.5 text-[11px] font-medium"
-                  style={{
-                    borderColor: `${preview.tier.accent}77`,
-                    backgroundColor: isLight
-                      ? `${preview.tier.color}1A`
-                      : `${preview.tier.color}33`,
-                    color: isLight ? preview.tier.color : preview.tier.accent,
-                  }}
-                >
-                  Lv.{preview.tier.level} {preview.tier.name}
-                </span>
+                <span className="font-mono font-bold">{activeSymbol}</span>
+                {selectedQuote ? (
+                  <span
+                    className="rounded-full border px-2 py-0.5 text-[11px] font-medium"
+                    style={{
+                      borderColor: `${preview.tier.accent}77`,
+                      backgroundColor: isLight
+                        ? `${preview.tier.color}1A`
+                        : `${preview.tier.color}33`,
+                      color: isLight ? preview.tier.color : preview.tier.accent,
+                    }}
+                  >
+                    Lv.{preview.tier.level} {preview.tier.name}
+                  </span>
+                ) : (
+                  <span
+                    className={`text-[11px] ${
+                      isLight ? 'text-sky-700' : 'text-sky-300'
+                    }`}
+                  >
+                    Live price &amp; yield fetch automatically on add
+                  </span>
+                )}
               </div>
-              <div className="mt-2 grid grid-cols-3 gap-2 font-mono tabular-nums">
-                <div>
-                  <span
-                    className={`block font-sans text-[10px] ${
-                      isLight ? 'text-slate-500' : 'text-zinc-400'
-                    }`}
-                  >
-                    Est. Equity
-                  </span>
-                  <span className="font-semibold">
-                    {formatIDR(preview.equityIDR, { compact: true })}
-                  </span>
+
+              {selectedQuote && (
+                <div className="mt-2 grid grid-cols-3 gap-2 font-mono tabular-nums">
+                  <div>
+                    <span
+                      className={`block font-sans text-[10px] ${
+                        isLight ? 'text-slate-500' : 'text-zinc-400'
+                      }`}
+                    >
+                      Est. Equity
+                    </span>
+                    <span className="font-semibold">
+                      {formatIDR(preview.equityIDR, { compact: true })}
+                    </span>
+                  </div>
+                  <div>
+                    <span
+                      className={`block font-sans text-[10px] ${
+                        isLight ? 'text-slate-500' : 'text-zinc-400'
+                      }`}
+                    >
+                      Dividend / yr
+                    </span>
+                    <span
+                      className={`font-semibold ${
+                        isLight ? 'text-emerald-700' : 'text-emerald-300'
+                      }`}
+                    >
+                      {formatIDR(preview.annualDividendIDR, { compact: true })}
+                    </span>
+                  </div>
+                  <div>
+                    <span
+                      className={`block font-sans text-[10px] ${
+                        isLight ? 'text-slate-500' : 'text-zinc-400'
+                      }`}
+                    >
+                      Yield Rate
+                    </span>
+                    <span className="font-semibold">
+                      {preview.yieldPct.toFixed(2)}%
+                    </span>
+                  </div>
                 </div>
-                <div>
-                  <span
-                    className={`block font-sans text-[10px] ${
-                      isLight ? 'text-slate-500' : 'text-zinc-400'
-                    }`}
-                  >
-                    Dividend / yr
-                  </span>
-                  <span
-                    className={`font-semibold ${
-                      isLight ? 'text-emerald-700' : 'text-emerald-300'
-                    }`}
-                  >
-                    {formatIDR(preview.annualDividendIDR, { compact: true })}
-                  </span>
-                </div>
-                <div>
-                  <span
-                    className={`block font-sans text-[10px] ${
-                      isLight ? 'text-slate-500' : 'text-zinc-400'
-                    }`}
-                  >
-                    Yield Rate
-                  </span>
-                  <span className="font-semibold">
-                    {preview.yieldPct.toFixed(2)}%
-                  </span>
-                </div>
-              </div>
+              )}
             </div>
           )}
 
@@ -639,7 +814,7 @@ export function AddHoldingModal({
           </button>
           <button
             type="submit"
-            disabled={!selectedQuote}
+            disabled={!activeSymbol}
             className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
           >
             Add Machine

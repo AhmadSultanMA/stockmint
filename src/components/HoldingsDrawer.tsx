@@ -14,7 +14,6 @@ export interface HoldingsDrawerProps {
   onManageHolding: (id: string) => void;
   onDeleteHolding: (id: string) => void;
   onOpenAdd: () => void;
-  onSeedDemo: () => void;
   onResetAll: () => void;
 }
 
@@ -28,7 +27,6 @@ export function HoldingsDrawer({
   onManageHolding,
   onDeleteHolding,
   onOpenAdd,
-  onSeedDemo,
   onResetAll,
 }: HoldingsDrawerProps) {
   const [confirmReset, setConfirmReset] = useState(false);
@@ -130,30 +128,19 @@ export function HoldingsDrawer({
                   isLight ? 'text-slate-500' : 'text-zinc-500'
                 }`}
               >
-                Use the <strong>+ Add</strong> button in the top bar to pick a
-                stock from the daily API list, or load the demo portfolio.
+                Use the <strong>+ Add</strong> button in the top bar to search
+                and add any IDX or Global stock.
               </p>
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              <div className="mt-4 flex justify-center">
                 <button
                   type="button"
                   onClick={() => {
                     onClose();
                     onOpenAdd();
                   }}
-                  className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
+                  className="rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
                 >
                   + Add Stock
-                </button>
-                <button
-                  type="button"
-                  onClick={onSeedDemo}
-                  className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${
-                    isLight
-                      ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
-                      : 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-zinc-500'
-                  }`}
-                >
-                  Seed Demo Portfolio
                 </button>
               </div>
             </div>

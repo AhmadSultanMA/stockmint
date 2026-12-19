@@ -8,7 +8,6 @@ import { formatIDR } from '@/lib/yield-math';
 
 export interface MachineManageModalProps {
   metric: HoldingMetrics;
-  demoMode: boolean;
   theme: ThemeMode;
   onClose: () => void;
   onUpdateHolding: (holdingId: string, patch: UpdateHoldingInput) => void;
@@ -18,7 +17,6 @@ export interface MachineManageModalProps {
 
 export function MachineManageModal({
   metric,
-  demoMode,
   theme,
   onClose,
   onUpdateHolding,
@@ -31,20 +29,6 @@ export function MachineManageModal({
 
   const [lotsInput, setLotsInput] = useState<string>(() =>
     String(holding.lots)
-  );
-  const [simPriceInput, setSimPriceInput] = useState<string>(() =>
-    holding.manualPriceIDR !== undefined
-      ? String(holding.manualPriceIDR)
-      : quote
-        ? String(quote.priceIDR)
-        : ''
-  );
-  const [simYieldInput, setSimYieldInput] = useState<string>(() =>
-    holding.manualYieldPct !== undefined
-      ? String(holding.manualYieldPct)
-      : quote
-        ? String(quote.dividendYieldPct)
-        : ''
   );
   const [validationNote, setValidationNote] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -72,7 +56,9 @@ export function MachineManageModal({
     const trimmed = raw.trim();
     if (!trimmed) {
       setValidationNote(
-        isIDX ? 'Enter a valid non-negative lot count.' : 'Enter a valid non-negative share count.'
+        isIDX
+          ? 'Enter a valid non-negative lot count.'
+          : 'Enter a valid non-negative share count.'
       );
       return;
     }
@@ -86,64 +72,13 @@ export function MachineManageModal({
   };
 
   const adjustLotsBy = (delta: number) => {
-    const base = Number.isFinite(Number(lotsInput)) ? Number(lotsInput) : holding.lots;
+    const base = Number.isFinite(Number(lotsInput))
+      ? Number(lotsInput)
+      : holding.lots;
     const next = Math.max(0, Math.round((base + delta) * 10000) / 10000);
     setLotsInput(String(next));
     setValidationNote(null);
     onUpdateHolding(holding.id, { lots: next });
-  };
-
-  const applySimPrice = (raw: string) => {
-    if (!demoMode) {
-      return;
-    }
-    setSimPriceInput(raw);
-    const trimmed = raw.trim();
-    if (!trimmed) {
-      setValidationNote(null);
-      onUpdateHolding(holding.id, { manualPriceIDR: null });
-      return;
-    }
-    const parsed = Number(trimmed);
-    if (!Number.isFinite(parsed) || parsed < 0) {
-      setValidationNote('Simulated price (IDR) must be a non-negative number.');
-      return;
-    }
-    setValidationNote(null);
-    onUpdateHolding(holding.id, { manualPriceIDR: parsed });
-  };
-
-  const applySimYield = (raw: string) => {
-    if (!demoMode) {
-      return;
-    }
-    setSimYieldInput(raw);
-    const trimmed = raw.trim();
-    if (!trimmed) {
-      setValidationNote(null);
-      onUpdateHolding(holding.id, { manualYieldPct: null });
-      return;
-    }
-    const parsed = Number(trimmed);
-    if (!Number.isFinite(parsed) || parsed < 0) {
-      setValidationNote('Simulated dividend yield (%) must be a non-negative number.');
-      return;
-    }
-    setValidationNote(null);
-    onUpdateHolding(holding.id, { manualYieldPct: parsed });
-  };
-
-  const handleResetSimOverrides = () => {
-    if (!demoMode) {
-      return;
-    }
-    setSimPriceInput(quote ? String(quote.priceIDR) : '');
-    setSimYieldInput(quote ? String(quote.dividendYieldPct) : '');
-    setValidationNote(null);
-    onUpdateHolding(holding.id, {
-      manualPriceIDR: null,
-      manualYieldPct: null,
-    });
   };
 
   return (
@@ -196,19 +131,6 @@ export function MachineManageModal({
                 }}
               >
                 Lv.{tier.level} {tier.name}
-              </span>
-              <span
-                className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
-                  demoMode
-                    ? isLight
-                      ? 'border-amber-400 bg-amber-100 text-amber-800'
-                      : 'border-amber-500/40 bg-amber-500/15 text-amber-200'
-                    : isLight
-                      ? 'border-emerald-500/40 bg-emerald-50 text-emerald-700'
-                      : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                }`}
-              >
-                {demoMode ? 'Demo Mode' : 'Real Mode'}
               </span>
             </div>
             <p
@@ -328,7 +250,7 @@ export function MachineManageModal({
             </div>
           </div>
 
-          {/* Holding Quantity (Editable in BOTH Real & Demo Modes) */}
+          {/* Holding Quantity */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <label
@@ -400,184 +322,79 @@ export function MachineManageModal({
             </div>
           </div>
 
-          {/* Mode-Aware Market Price & Dividend Yield Section */}
-          {!demoMode ? (
-            /* REAL MODE: Price & Dividend Yield strictly read-only from daily quote snapshot */
-            <div
-              className={`space-y-2.5 rounded-xl border p-3.5 ${
-                isLight
-                  ? 'border-slate-200 bg-slate-50/70'
-                  : 'border-zinc-800/80 bg-zinc-900/40'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2">
+          {/* Read-only Daily Market Snapshot */}
+          <div
+            className={`space-y-2.5 rounded-xl border p-3.5 ${
+              isLight
+                ? 'border-slate-200 bg-slate-50/70'
+                : 'border-zinc-800/80 bg-zinc-900/40'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className={`text-xs font-semibold ${
+                  isLight ? 'text-slate-700' : 'text-zinc-300'
+                }`}
+              >
+                Daily Quote Snapshot
+              </span>
+              <span
+                className={`rounded px-2 py-0.5 font-mono text-[10px] font-medium uppercase ${
+                  isLight
+                    ? 'bg-slate-200 text-slate-600'
+                    : 'bg-zinc-800 text-zinc-400'
+                }`}
+              >
+                Read-only · {quote ? quote.source : 'missing'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="space-y-1">
                 <span
-                  className={`text-xs font-semibold ${
-                    isLight ? 'text-slate-700' : 'text-zinc-300'
+                  className={`block text-[11px] font-medium ${
+                    isLight ? 'text-slate-500' : 'text-zinc-400'
                   }`}
                 >
-                  Daily Quote Snapshot
+                  Market Price (IDR)
                 </span>
-                <span
-                  className={`rounded px-2 py-0.5 font-mono text-[10px] font-medium uppercase ${
+                <input
+                  type="text"
+                  readOnly
+                  disabled
+                  value={formatIDR(snapshotPriceIDR)}
+                  aria-label="Read-only market price in IDR"
+                  className={`w-full cursor-not-allowed rounded-lg border px-3 py-2 font-mono text-sm tabular-nums opacity-80 ${
                     isLight
-                      ? 'bg-slate-200 text-slate-600'
-                      : 'bg-zinc-800 text-zinc-400'
+                      ? 'border-slate-200 bg-slate-100 text-slate-700'
+                      : 'border-zinc-800 bg-zinc-900 text-zinc-300'
                   }`}
-                >
-                  Read-only · {quote ? quote.source : 'missing'}
-                </span>
+                />
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <div className="space-y-1">
-                  <span
-                    className={`block text-[11px] font-medium ${
-                      isLight ? 'text-slate-500' : 'text-zinc-400'
-                    }`}
-                  >
-                    Market Price (IDR)
-                  </span>
-                  <input
-                    type="text"
-                    readOnly
-                    disabled
-                    value={formatIDR(snapshotPriceIDR)}
-                    aria-label="Read-only market price in IDR"
-                    className={`w-full cursor-not-allowed rounded-lg border px-3 py-2 font-mono text-sm tabular-nums opacity-80 ${
-                      isLight
-                        ? 'border-slate-200 bg-slate-100 text-slate-700'
-                        : 'border-zinc-800 bg-zinc-900 text-zinc-300'
-                    }`}
-                  />
-                </div>
-
-                <div className="space-y-1">
-                  <span
-                    className={`block text-[11px] font-medium ${
-                      isLight ? 'text-slate-500' : 'text-zinc-400'
-                    }`}
-                  >
-                    Dividend Yield (%)
-                  </span>
-                  <input
-                    type="text"
-                    readOnly
-                    disabled
-                    value={`${snapshotYieldPct.toFixed(2)}%`}
-                    aria-label="Read-only dividend yield percentage"
-                    className={`w-full cursor-not-allowed rounded-lg border px-3 py-2 font-mono text-sm tabular-nums opacity-80 ${
-                      isLight
-                        ? 'border-slate-200 bg-slate-100 text-slate-700'
-                        : 'border-zinc-800 bg-zinc-900 text-zinc-300'
-                    }`}
-                  />
-                </div>
-              </div>
-
-              <p
-                className={`text-[11px] leading-relaxed ${
-                  isLight ? 'text-slate-500' : 'text-zinc-400'
-                }`}
-              >
-                In <strong>Real</strong> mode, price and yield are locked to the
-                once-daily market snapshot. Toggle <strong>Demo: ON</strong> in
-                the top bar to simulate custom price and yield scenarios.
-              </p>
-            </div>
-          ) : (
-            /* DEMO MODE: Simulated Price (IDR) & Dividend Yield (%) editable with live recalculation */
-            <div
-              className={`space-y-2.5 rounded-xl border p-3.5 ${
-                isLight
-                  ? 'border-amber-300/80 bg-amber-50/60'
-                  : 'border-amber-500/25 bg-amber-950/20'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2">
+              <div className="space-y-1">
                 <span
-                  className={`text-xs font-semibold ${
-                    isLight ? 'text-amber-900' : 'text-amber-200'
+                  className={`block text-[11px] font-medium ${
+                    isLight ? 'text-slate-500' : 'text-zinc-400'
                   }`}
                 >
-                  Demo Simulation Overrides
+                  Dividend Yield (%)
                 </span>
-                {(holding.manualPriceIDR !== undefined ||
-                  holding.manualYieldPct !== undefined) && (
-                  <button
-                    type="button"
-                    onClick={handleResetSimOverrides}
-                    className={`text-[11px] font-medium underline-offset-2 hover:underline ${
-                      isLight ? 'text-amber-800' : 'text-amber-300'
-                    }`}
-                  >
-                    Reset to Daily Quote
-                  </button>
-                )}
+                <input
+                  type="text"
+                  readOnly
+                  disabled
+                  value={`${snapshotYieldPct.toFixed(2)}%`}
+                  aria-label="Read-only dividend yield percentage"
+                  className={`w-full cursor-not-allowed rounded-lg border px-3 py-2 font-mono text-sm tabular-nums opacity-80 ${
+                    isLight
+                      ? 'border-slate-200 bg-slate-100 text-slate-700'
+                      : 'border-zinc-800 bg-zinc-900 text-zinc-300'
+                  }`}
+                />
               </div>
-
-              <div className="grid grid-cols-2 gap-2.5">
-                <label className="block space-y-1">
-                  <span
-                    className={`text-[11px] font-medium ${
-                      isLight ? 'text-slate-600' : 'text-zinc-300'
-                    }`}
-                  >
-                    Simulated Price (IDR)
-                  </span>
-                  <input
-                    type="number"
-                    step="any"
-                    min="0"
-                    value={simPriceInput}
-                    onChange={(e) => applySimPrice(e.target.value)}
-                    placeholder={
-                      quote ? String(quote.priceIDR) : 'Enter simulated IDR'
-                    }
-                    className={`w-full rounded-lg border px-3 py-2 font-mono text-sm tabular-nums focus:border-amber-500 focus:outline-none ${
-                      isLight
-                        ? 'border-amber-300 bg-white text-slate-900'
-                        : 'border-zinc-700 bg-zinc-950 text-zinc-100'
-                    }`}
-                  />
-                </label>
-
-                <label className="block space-y-1">
-                  <span
-                    className={`text-[11px] font-medium ${
-                      isLight ? 'text-slate-600' : 'text-zinc-300'
-                    }`}
-                  >
-                    Simulated Yield (%)
-                  </span>
-                  <input
-                    type="number"
-                    step="any"
-                    min="0"
-                    value={simYieldInput}
-                    onChange={(e) => applySimYield(e.target.value)}
-                    placeholder={
-                      quote ? String(quote.dividendYieldPct) : 'e.g. 5.5'
-                    }
-                    className={`w-full rounded-lg border px-3 py-2 font-mono text-sm tabular-nums focus:border-amber-500 focus:outline-none ${
-                      isLight
-                        ? 'border-amber-300 bg-white text-slate-900'
-                        : 'border-zinc-700 bg-zinc-950 text-zinc-100'
-                    }`}
-                  />
-                </label>
-              </div>
-
-              <p
-                className={`text-[11px] ${
-                  isLight ? 'text-amber-800/80' : 'text-amber-200/75'
-                }`}
-              >
-                Changes immediately update position equity, annual yield,
-                per-second IDR drip, and 3D machine tier.
-              </p>
             </div>
-          )}
+          </div>
 
           {/* 3D Floor Coordinates Readout & Reset */}
           <div

@@ -6,13 +6,11 @@ import { formatIDR } from '@/lib/yield-math';
 
 export interface HudBarProps {
   portfolio: PortfolioMetrics;
-  demoMode: boolean;
   theme: ThemeMode;
   lastSyncedAt: string | null;
   isSyncing: boolean;
   syncError?: string | null;
   onToggleTheme: (next: ThemeMode) => void;
-  onToggleDemo: (enabled: boolean) => void;
   onSyncQuotes: () => void;
   onOpenAdd: () => void;
   onOpenHoldings: () => void;
@@ -94,13 +92,11 @@ function writeSavedMintedState(amount: number, updatedAtMs = Date.now()): void {
 
 export function HudBar({
   portfolio,
-  demoMode,
   theme,
   lastSyncedAt,
   isSyncing,
   syncError,
   onToggleTheme,
-  onToggleDemo,
   onSyncQuotes,
   onOpenAdd,
   onOpenHoldings,
@@ -254,23 +250,6 @@ export function HudBar({
               }`}
             >
               {isLight ? '☾ Dark' : '☀ Light'}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onToggleDemo(!demoMode)}
-              aria-pressed={demoMode}
-              className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition focus:outline-none focus:ring-2 focus:ring-emerald-400/60 ${
-                demoMode
-                  ? isLight
-                    ? 'border-amber-500/60 bg-amber-100 text-amber-900 hover:bg-amber-200'
-                    : 'border-amber-500/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
-                  : isLight
-                    ? 'border-slate-300 bg-white text-slate-700 hover:border-slate-400'
-                    : 'border-zinc-700/80 bg-zinc-900/80 text-zinc-300 hover:border-zinc-600 hover:text-zinc-100'
-              }`}
-            >
-              {demoMode ? 'Demo: ON' : 'Demo: OFF'}
             </button>
 
             <button

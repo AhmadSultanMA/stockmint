@@ -8,7 +8,6 @@ import { HudBar } from '@/components/HudBar';
 import { MachineManageModal } from '@/components/MachineManageModal';
 import { getLevelProgress } from '@/lib/levels';
 import {
-  STORAGE_KEY,
   addHolding,
   createEmptyState,
   deleteHolding,
@@ -16,8 +15,6 @@ import {
   mergeQuotesCache,
   removeQuoteFromCache,
   resetStorage,
-  seedDemoPortfolio,
-  setDemoMode,
   setThemePreference,
   updateHolding,
   updateHoldingPosition,
@@ -60,15 +57,11 @@ export default function HomePage() {
   const syncedSymbolsRef = useRef<Set<string>>(new Set());
   const syncInFlightRef = useRef(false);
 
-  // Hydrate from browser localStorage; auto-seed demo portfolio on brand-new first visit
+  // Hydrate from browser localStorage; start brand-new users with an empty factory (0 machines)
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      const hasExistingKey =
-        window.localStorage.getItem(STORAGE_KEY) !== null;
-
-      const initial = hasExistingKey ? loadState() : seedDemoPortfolio();
+      const initial = loadState();
       for (const [sym, q] of Object.entries(initial.quotesCache)) {
-        // Only treat real live/cache quotes as already synced; fallback seeds should hydrate once
         if (q.source !== 'fallback') {
           syncedSymbolsRef.current.add(sym);
         }
@@ -83,9 +76,9 @@ export default function HomePage() {
   const portfolio = useMemo(
     () =>
       calculatePortfolioMetrics(state.holdings, state.quotesCache, {
-        allowManualOverrides: state.demoMode,
+        allowManualOverrides: false,
       }),
-    [state.holdings, state.quotesCache, state.demoMode]
+    [state.holdings, state.quotesCache]
   );
 
   const selectedMetric = useMemo(
@@ -227,10 +220,6 @@ export default function HomePage() {
     setState(setThemePreference(nextTheme));
   };
 
-  const handleToggleDemo = (enabled: boolean) => {
-    setState(setDemoMode(enabled));
-  };
-
   const loadCatalog = useCallback(async () => {
     setIsLoadingCatalog(true);
     try {
@@ -314,7 +303,7 @@ export default function HomePage() {
 
   const handleAddHolding = (
     input: NewHoldingInput,
-    selectedQuote?: DailyQuoteDTO
+    selectedQuote?: DailyQuoteDTO | null
   ) => {
     const sanitizedInput: NewHoldingInput = {
       ticker: input.ticker,
@@ -329,18 +318,24 @@ export default function HomePage() {
     const { state: next, holding } = addHolding(sanitizedInput);
     setState(next);
     setSelectedHoldingId(holding.id);
+    // If ticker came from live search (not cached yet), fetch its real price & yield immediately
+    if (!selectedQuote) {
+      const normalized = normalizeTicker(holding.ticker, holding.market);
+      if (normalized) {
+        syncedSymbolsRef.current.add(normalized);
+        void syncQuotesForSymbols([normalized]);
+      }
+    }
   };
 
   const handleUpdateHolding = (id: string, patch: UpdateHoldingInput) => {
-    const sanitizedPatch: UpdateHoldingInput = state.demoMode
-      ? patch
-      : {
-          ticker: patch.ticker,
-          market: patch.market,
-          lots: patch.lots,
-          sharesPerLot: patch.sharesPerLot,
-          position3D: patch.position3D,
-        };
+    const sanitizedPatch: UpdateHoldingInput = {
+      ticker: patch.ticker,
+      market: patch.market,
+      lots: patch.lots,
+      sharesPerLot: patch.sharesPerLot,
+      position3D: patch.position3D,
+    };
     const next = updateHolding(id, sanitizedPatch);
     setState(next);
   };
@@ -361,13 +356,6 @@ export default function HomePage() {
     if (managingHoldingId === id) {
       setManagingHoldingId(null);
     }
-  };
-
-  const handleSeedDemo = () => {
-    const next = seedDemoPortfolio();
-    setState(next);
-    setSelectedHoldingId(null);
-    setManagingHoldingId(null);
   };
 
   const handleResetAll = () => {
@@ -392,13 +380,11 @@ export default function HomePage() {
       {/* Top Telemetry HUD */}
       <HudBar
         portfolio={portfolio}
-        demoMode={state.demoMode}
         theme={theme}
         lastSyncedAt={state.lastSyncedAt}
         isSyncing={isSyncing}
         syncError={syncError}
         onToggleTheme={handleToggleTheme}
-        onToggleDemo={handleToggleDemo}
         onSyncQuotes={handleManualSync}
         onOpenAdd={handleOpenAdd}
         onOpenHoldings={() => setIsDrawerOpen(true)}
@@ -429,27 +415,16 @@ export default function HomePage() {
               Your Minting Floor Is Empty
             </h2>
             <p className={`mt-1 text-xs ${isLight ? 'text-slate-600' : 'text-zinc-400'}`}>
-              Add an IDX or US stock holding to spawn a leveled 3D dividend
-              machine, or load the 5-machine demo factory.
+              Search and add any IDX, US, or Global stock holding to spawn your
+              first 3D dividend machine.
             </p>
-            <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
+            <div className="mt-3.5 flex justify-center">
               <button
                 type="button"
                 onClick={handleOpenAdd}
-                className="rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
+                className="rounded-lg bg-emerald-500 px-4 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
               >
-                Add First Holding
-              </button>
-              <button
-                type="button"
-                onClick={handleSeedDemo}
-                className={`rounded-lg border px-3.5 py-1.5 text-xs font-medium ${
-                  isLight
-                    ? 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200'
-                    : 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-zinc-500'
-                }`}
-              >
-                Load Demo Factory
+                + Add First Holding
               </button>
             </div>
           </div>
@@ -628,9 +603,8 @@ export default function HomePage() {
       {/* Dedicated Per-Machine Manage Modal (strictly isolated by holding.id) */}
       {managedMetric && (
         <MachineManageModal
-          key={`${managedMetric.holding.id}-${state.demoMode ? 'demo' : 'real'}`}
+          key={managedMetric.holding.id}
           metric={managedMetric}
-          demoMode={state.demoMode}
           theme={theme}
           onClose={() => setManagingHoldingId(null)}
           onUpdateHolding={handleUpdateHolding}
@@ -667,7 +641,6 @@ export default function HomePage() {
         }}
         onDeleteHolding={handleDeleteHolding}
         onOpenAdd={handleOpenAdd}
-        onSeedDemo={handleSeedDemo}
         onResetAll={handleResetAll}
       />
     </main>

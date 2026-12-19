@@ -63,122 +63,10 @@ function generateId(): string {
 export function createEmptyState(): LocalStorageState {
   return {
     holdings: [],
-    demoMode: false,
     quotesCache: {},
     lastSyncedAt: null,
     theme: 'dark',
   };
-}
-
-export function getDemoSeed(): {
-  holdings: Holding[];
-  quotesCache: Record<string, DailyQuoteDTO>;
-} {
-  const now = new Date().toISOString();
-  const nextRefresh = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
-
-  const holdings: Holding[] = [
-    {
-      id: 'demo-bbca',
-      ticker: 'BBCA.JK',
-      market: 'IDX',
-      lots: 20,
-      sharesPerLot: 100,
-      createdAt: now,
-    },
-    {
-      id: 'demo-bbri',
-      ticker: 'BBRI.JK',
-      market: 'IDX',
-      lots: 120,
-      sharesPerLot: 100,
-      createdAt: now,
-    },
-    {
-      id: 'demo-tlkm',
-      ticker: 'TLKM.JK',
-      market: 'IDX',
-      lots: 15,
-      sharesPerLot: 100,
-      createdAt: now,
-    },
-    {
-      id: 'demo-aapl',
-      ticker: 'AAPL',
-      market: 'US',
-      lots: 5,
-      sharesPerLot: 1,
-      createdAt: now,
-    },
-    {
-      id: 'demo-ko',
-      ticker: 'KO',
-      market: 'US',
-      lots: 12,
-      sharesPerLot: 1,
-      createdAt: now,
-    },
-  ];
-
-  const quotesCache: Record<string, DailyQuoteDTO> = {
-    'BBCA.JK': {
-      symbol: 'BBCA.JK',
-      priceNative: 9800,
-      currency: 'IDR',
-      priceIDR: 9800,
-      dividendYieldPct: 2.85,
-      fxRateToIDR: 1,
-      source: 'fallback',
-      fetchedAt: now,
-      nextRefreshAt: nextRefresh,
-    },
-    'BBRI.JK': {
-      symbol: 'BBRI.JK',
-      priceNative: 4650,
-      currency: 'IDR',
-      priceIDR: 4650,
-      dividendYieldPct: 6.8,
-      fxRateToIDR: 1,
-      source: 'fallback',
-      fetchedAt: now,
-      nextRefreshAt: nextRefresh,
-    },
-    'TLKM.JK': {
-      symbol: 'TLKM.JK',
-      priceNative: 2950,
-      currency: 'IDR',
-      priceIDR: 2950,
-      dividendYieldPct: 5.9,
-      fxRateToIDR: 1,
-      source: 'fallback',
-      fetchedAt: now,
-      nextRefreshAt: nextRefresh,
-    },
-    AAPL: {
-      symbol: 'AAPL',
-      priceNative: 225,
-      currency: 'USD',
-      priceIDR: 3_600_000,
-      dividendYieldPct: 0.45,
-      fxRateToIDR: 16_000,
-      source: 'fallback',
-      fetchedAt: now,
-      nextRefreshAt: nextRefresh,
-    },
-    KO: {
-      symbol: 'KO',
-      priceNative: 64,
-      currency: 'USD',
-      priceIDR: 1_024_000,
-      dividendYieldPct: 3.1,
-      fxRateToIDR: 16_000,
-      source: 'fallback',
-      fetchedAt: now,
-      nextRefreshAt: nextRefresh,
-    },
-  };
-
-  return { holdings, quotesCache };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -365,14 +253,12 @@ export function loadState(storage?: StorageLike): LocalStorageState {
       }
     }
 
-    const demoMode = typeof parsed.demoMode === 'boolean' ? parsed.demoMode : false;
     const lastSyncedAt =
       typeof parsed.lastSyncedAt === 'string' ? parsed.lastSyncedAt : null;
     const theme: ThemeMode = parsed.theme === 'light' ? 'light' : 'dark';
 
     return {
       holdings,
-      demoMode,
       quotesCache,
       lastSyncedAt,
       theme,
@@ -559,39 +445,6 @@ export function setThemePreference(
   const nextState: LocalStorageState = {
     ...current,
     theme,
-  };
-  saveState(nextState, storage);
-  return nextState;
-}
-
-export function seedDemoPortfolio(storage?: StorageLike): LocalStorageState {
-  const current = loadState(storage);
-  const { holdings, quotesCache } = getDemoSeed();
-  const nextState: LocalStorageState = {
-    holdings,
-    demoMode: true,
-    quotesCache: {
-      ...quotesCache,
-      ...current.quotesCache,
-    },
-    lastSyncedAt: current.lastSyncedAt ?? new Date().toISOString(),
-    theme: current.theme ?? 'dark',
-  };
-  saveState(nextState, storage);
-  return nextState;
-}
-
-export function setDemoMode(
-  enabled: boolean,
-  storage?: StorageLike
-): LocalStorageState {
-  const current = loadState(storage);
-  if (enabled && current.holdings.length === 0) {
-    return seedDemoPortfolio(storage);
-  }
-  const nextState: LocalStorageState = {
-    ...current,
-    demoMode: enabled,
   };
   saveState(nextState, storage);
   return nextState;

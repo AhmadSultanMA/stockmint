@@ -5,6 +5,7 @@ import {
   getQuotesForSymbols,
   listCatalogQuotes,
   parseAndValidateSymbols,
+  searchAllTickers,
 } from '@/lib/quotes-service';
 
 export const dynamic = 'force-dynamic';
@@ -21,6 +22,34 @@ function safeSecretEquals(provided: string, expected: string): boolean {
  * - `GET /api/quotes?symbols=BBCA.JK,AAPL` — fetch specific tickers
  */
 export async function GET(request: NextRequest): Promise<NextResponse> {
+  const searchQuery = request.nextUrl.searchParams.get('search');
+  if (searchQuery !== null) {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      return NextResponse.json(
+        { results: [] },
+        { status: 200, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+    try {
+      const results = await searchAllTickers(trimmed);
+      return NextResponse.json(
+        { results },
+        {
+          status: 200,
+          headers: {
+            'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
+          },
+        }
+      );
+    } catch {
+      return NextResponse.json(
+        { results: [], error: 'Ticker search unavailable.' },
+        { status: 500, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+  }
+
   const catalogParam = request.nextUrl.searchParams.get('catalog');
   if (catalogParam === '1' || catalogParam === 'true') {
     try {
