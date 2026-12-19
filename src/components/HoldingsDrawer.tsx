@@ -387,7 +387,7 @@ export function HoldingsDrawer({
                                   : 'bg-amber-500/20 text-amber-200'
                               }`}
                             >
-                              MINER · {jm.basis.toUpperCase()}
+                              MINER
                             </span>
                           </div>
                           <p
@@ -395,8 +395,7 @@ export function HoldingsDrawer({
                               isLight ? 'text-slate-500' : 'text-zinc-400'
                             }`}
                           >
-                            {formatIDR(job.minSalaryIDR, { compact: true })} –{' '}
-                            {formatIDR(job.maxSalaryIDR, { compact: true })}/mo
+                            {formatIDR(jm.monthlySalaryIDR, { compact: true })}/mo
                           </p>
                         </button>
 

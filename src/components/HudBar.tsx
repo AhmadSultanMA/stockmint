@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import type { PortfolioMetrics, SalaryBasis, ThemeMode } from '@/lib/types';
+import type { PortfolioMetrics, ThemeMode } from '@/lib/types';
 import { formatIDR } from '@/lib/yield-math';
 
 export interface HudBarProps {
@@ -12,7 +12,6 @@ export interface HudBarProps {
   syncError?: string | null;
   resetCounter?: number;
   onToggleTheme: (next: ThemeMode) => void;
-  onChangeSalaryBasis: (basis: SalaryBasis) => void;
   onSyncQuotes: () => void;
   onOpenAdd: () => void;
   onOpenAddJob: () => void;
@@ -103,7 +102,6 @@ export function HudBar({
   syncError,
   resetCounter = 0,
   onToggleTheme,
-  onChangeSalaryBasis,
   onSyncQuotes,
   onOpenAdd,
   onOpenAddJob,
@@ -457,32 +455,6 @@ export function HudBar({
               }`}
             >
               <span className="truncate">Annual Salary</span>
-              <div
-                className={`inline-flex shrink-0 rounded border p-0.5 font-mono text-[9px] ${
-                  isLight
-                    ? 'border-amber-300 bg-white/80'
-                    : 'border-amber-500/30 bg-zinc-950/70'
-                }`}
-                role="group"
-                aria-label="Salary range view"
-              >
-                {(['min', 'mid', 'max'] as const).map((b) => (
-                  <button
-                    key={b}
-                    type="button"
-                    onClick={() => onChangeSalaryBasis(b)}
-                    className={`rounded px-1 py-0.2 uppercase transition ${
-                      portfolio.salaryBasis === b
-                        ? 'bg-amber-500 font-bold text-zinc-950'
-                        : isLight
-                          ? 'text-slate-600 hover:text-slate-900'
-                          : 'text-zinc-400 hover:text-zinc-200'
-                    }`}
-                  >
-                    {b}
-                  </button>
-                ))}
-              </div>
             </div>
             <div
               className={`mt-0.5 truncate font-mono text-sm font-semibold tabular-nums sm:text-base ${

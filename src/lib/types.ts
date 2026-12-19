@@ -6,8 +6,6 @@ export type LevelTierId = 1 | 2 | 3 | 4 | 5;
 
 export type ThemeMode = 'dark' | 'light';
 
-export type SalaryBasis = 'min' | 'mid' | 'max';
-
 export const SECONDS_PER_YEAR = 31_536_000;
 export const MONTHS_PER_YEAR = 12;
 
@@ -66,20 +64,17 @@ export interface Holding {
 export interface Job {
   id: string;
   title: string;
-  minSalaryIDR: number;
-  maxSalaryIDR: number;
+  monthlySalaryIDR: number;
   position3D?: Position3D;
   createdAt: string;
 }
 
 /**
- * Derived calculation output for a single job based on selected salary basis.
+ * Derived calculation output for a single job's fixed monthly salary.
  */
 export interface JobMetrics {
   job: Job;
-  basis: SalaryBasis;
   monthlySalaryIDR: number;
-  midpointMonthlyIDR: number;
   annualSalaryIDR: number;
   perSecondIDR: number;
 }
@@ -120,7 +115,6 @@ export interface HoldingMetrics {
 export interface PortfolioMetrics {
   holdings: HoldingMetrics[];
   jobs: JobMetrics[];
-  salaryBasis: SalaryBasis;
   totalEquityIDR: number;
   totalAnnualDividendIDR: number;
   dividendPerSecondIDR: number;
@@ -140,7 +134,6 @@ export interface PortfolioMetrics {
 export interface LocalStorageState {
   holdings: Holding[];
   jobs: Job[];
-  salaryBasis: SalaryBasis;
   quotesCache: Record<string, DailyQuoteDTO>;
   lastSyncedAt: string | null;
   theme?: ThemeMode;

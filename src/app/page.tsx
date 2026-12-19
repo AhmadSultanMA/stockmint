@@ -20,7 +20,6 @@ import {
   mergeQuotesCache,
   removeQuoteFromCache,
   resetStorage,
-  setSalaryBasisPreference,
   setThemePreference,
   updateHolding,
   updateHoldingPosition,
@@ -35,7 +34,6 @@ import type {
   DailyQuoteDTO,
   LocalStorageState,
   Position3D,
-  SalaryBasis,
   ThemeMode,
 } from '@/lib/types';
 import {
@@ -96,9 +94,8 @@ export default function HomePage() {
       calculatePortfolioMetrics(state.holdings, state.quotesCache, {
         allowManualOverrides: false,
         jobs: state.jobs,
-        salaryBasis: state.salaryBasis,
       }),
-    [state.holdings, state.quotesCache, state.jobs, state.salaryBasis]
+    [state.holdings, state.quotesCache, state.jobs]
   );
 
   const selectedHoldingMetric = useMemo(
@@ -253,10 +250,6 @@ export default function HomePage() {
 
   const handleToggleTheme = (nextTheme: ThemeMode) => {
     setState(setThemePreference(nextTheme));
-  };
-
-  const handleChangeSalaryBasis = (basis: SalaryBasis) => {
-    setState(setSalaryBasisPreference(basis));
   };
 
   const loadCatalog = useCallback(async () => {
@@ -473,7 +466,6 @@ export default function HomePage() {
         syncError={syncError}
         resetCounter={resetCounter}
         onToggleTheme={handleToggleTheme}
-        onChangeSalaryBasis={handleChangeSalaryBasis}
         onSyncQuotes={handleManualSync}
         onOpenAdd={handleOpenAdd}
         onOpenAddJob={handleOpenAddJob}
@@ -728,7 +720,7 @@ export default function HomePage() {
                       : 'border-amber-500/40 bg-amber-500/20 text-amber-200'
                   }`}
                 >
-                  3D Miner · {selectedJobMetric.basis.toUpperCase()}
+                  3D Miner
                 </span>
               </div>
 
@@ -769,7 +761,7 @@ export default function HomePage() {
                     isLight ? 'text-slate-500' : 'text-zinc-400'
                   }`}
                 >
-                  Monthly ({selectedJobMetric.basis.toUpperCase()})
+                  Monthly Salary
                 </span>
                 <span
                   className={`font-semibold ${
@@ -817,14 +809,10 @@ export default function HomePage() {
             </div>
 
             <div
-              className={`mt-2 flex items-center justify-between text-[11px] ${
+              className={`mt-2 flex items-center justify-end text-[11px] ${
                 isLight ? 'text-slate-500' : 'text-zinc-400'
               }`}
             >
-              <span className="font-mono tabular-nums">
-                Range: {formatIDR(selectedJobMetric.job.minSalaryIDR, { compact: true })} –{' '}
-                {formatIDR(selectedJobMetric.job.maxSalaryIDR, { compact: true })}/mo
-              </span>
               <span>Drag miner across 3D floor to reposition</span>
             </div>
           </div>
@@ -849,10 +837,8 @@ export default function HomePage() {
         <JobManageModal
           key={managedJobMetric.job.id}
           metric={managedJobMetric}
-          salaryBasis={state.salaryBasis}
           theme={theme}
           onClose={() => setManagingJobId(null)}
-          onChangeSalaryBasis={handleChangeSalaryBasis}
           onUpdateJob={handleUpdateJob}
           onResetPosition={(id) => handleUpdateJobPosition(id, null)}
           onDeleteJob={handleDeleteJob}
@@ -874,7 +860,6 @@ export default function HomePage() {
       <AddJobModal
         isOpen={isAddJobModalOpen}
         onClose={() => setIsAddJobModalOpen(false)}
-        salaryBasis={state.salaryBasis}
         theme={theme}
         onAddJob={handleAddJob}
       />

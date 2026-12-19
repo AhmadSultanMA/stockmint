@@ -8,7 +8,6 @@ import {
   type Market,
   type Position3D,
   type QuoteSource,
-  type SalaryBasis,
   type ThemeMode,
 } from './types';
 import { normalizeTicker } from './yield-math';
@@ -43,21 +42,18 @@ export interface UpdateHoldingInput {
 
 export interface NewJobInput {
   title: string;
-  minSalaryIDR: number;
-  maxSalaryIDR: number;
+  monthlySalaryIDR: number;
   position3D?: Position3D;
 }
 
 export interface UpdateJobInput {
   title?: string;
-  minSalaryIDR?: number;
-  maxSalaryIDR?: number;
+  monthlySalaryIDR?: number;
   position3D?: Position3D | null;
 }
 
 const VALID_MARKETS = new Set<Market>(['IDX', 'US', 'GLOBAL']);
 const VALID_SOURCES = new Set<QuoteSource>(['live', 'cache', 'fallback']);
-const VALID_SALARY_BASES = new Set<SalaryBasis>(['min', 'mid', 'max']);
 
 function getDefaultStorage(): StorageLike | null {
   if (typeof window === 'undefined') {
@@ -81,7 +77,6 @@ export function createEmptyState(): LocalStorageState {
   return {
     holdings: [],
     jobs: [],
-    salaryBasis: 'mid',
     quotesCache: {},
     lastSyncedAt: null,
     theme: 'dark',
@@ -201,25 +196,29 @@ function sanitizeJob(raw: unknown): Job | null {
   }
   const title = raw.title.trim().slice(0, 80);
 
-  const rawMin =
+  let monthlySalaryIDR: number | null = null;
+  if (
+    typeof raw.monthlySalaryIDR === 'number' &&
+    Number.isFinite(raw.monthlySalaryIDR) &&
+    raw.monthlySalaryIDR >= 0
+  ) {
+    monthlySalaryIDR = raw.monthlySalaryIDR;
+  } else if (
+    // Migrate legacy min/max job records to a single fixed monthly value
     typeof raw.minSalaryIDR === 'number' &&
     Number.isFinite(raw.minSalaryIDR) &&
-    raw.minSalaryIDR >= 0
-      ? raw.minSalaryIDR
-      : null;
-  const rawMax =
+    raw.minSalaryIDR >= 0 &&
     typeof raw.maxSalaryIDR === 'number' &&
     Number.isFinite(raw.maxSalaryIDR) &&
     raw.maxSalaryIDR >= 0
-      ? raw.maxSalaryIDR
-      : null;
+  ) {
+    monthlySalaryIDR = (raw.minSalaryIDR + raw.maxSalaryIDR) / 2;
+  }
 
-  if (rawMin === null || rawMax === null) {
+  if (monthlySalaryIDR === null) {
     return null;
   }
 
-  const minSalaryIDR = Math.min(rawMin, rawMax);
-  const maxSalaryIDR = Math.max(rawMin, rawMax);
   const id =
     typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : generateId();
   const createdAt =
@@ -231,8 +230,7 @@ function sanitizeJob(raw: unknown): Job | null {
   const job: Job = {
     id,
     title,
-    minSalaryIDR,
-    maxSalaryIDR,
+    monthlySalaryIDR,
     createdAt,
   };
   if (position3D !== undefined) {
@@ -321,12 +319,6 @@ export function loadState(storage?: StorageLike): LocalStorageState {
       }
     }
 
-    const salaryBasis: SalaryBasis =
-      typeof parsed.salaryBasis === 'string' &&
-      VALID_SALARY_BASES.has(parsed.salaryBasis as SalaryBasis)
-        ? (parsed.salaryBasis as SalaryBasis)
-        : 'mid';
-
     const quotesCache: Record<string, DailyQuoteDTO> = {};
     if (isRecord(parsed.quotesCache)) {
       for (const [key, value] of Object.entries(parsed.quotesCache)) {
@@ -344,7 +336,6 @@ export function loadState(storage?: StorageLike): LocalStorageState {
     return {
       holdings,
       jobs,
-      salaryBasis,
       quotesCache,
       lastSyncedAt,
       theme,
@@ -536,22 +527,6 @@ export function setThemePreference(
   return nextState;
 }
 
-export function setSalaryBasisPreference(
-  salaryBasis: SalaryBasis,
-  storage?: StorageLike
-): LocalStorageState {
-  const current = loadState(storage);
-  const nextBasis: SalaryBasis = VALID_SALARY_BASES.has(salaryBasis)
-    ? salaryBasis
-    : 'mid';
-  const nextState: LocalStorageState = {
-    ...current,
-    salaryBasis: nextBasis,
-  };
-  saveState(nextState, storage);
-  return nextState;
-}
-
 export function addJob(
   input: NewJobInput,
   storage?: StorageLike
@@ -562,20 +537,15 @@ export function addJob(
     throw new Error('Job title is required');
   }
 
-  const rawMin =
-    Number.isFinite(input.minSalaryIDR) && input.minSalaryIDR >= 0
-      ? input.minSalaryIDR
+  const monthlySalaryIDR =
+    Number.isFinite(input.monthlySalaryIDR) && input.monthlySalaryIDR >= 0
+      ? input.monthlySalaryIDR
       : 0;
-  const rawMax =
-    Number.isFinite(input.maxSalaryIDR) && input.maxSalaryIDR >= 0
-      ? input.maxSalaryIDR
-      : rawMin;
 
   const job: Job = {
     id: generateId(),
     title,
-    minSalaryIDR: Math.min(rawMin, rawMax),
-    maxSalaryIDR: Math.max(rawMin, rawMax),
+    monthlySalaryIDR,
     createdAt: new Date().toISOString(),
   };
 
@@ -608,25 +578,17 @@ export function updateJob(
         ? patch.title.trim().slice(0, 80) || existing.title
         : existing.title;
 
-    const rawMin =
-      patch.minSalaryIDR !== undefined &&
-      Number.isFinite(patch.minSalaryIDR) &&
-      patch.minSalaryIDR >= 0
-        ? patch.minSalaryIDR
-        : existing.minSalaryIDR;
-
-    const rawMax =
-      patch.maxSalaryIDR !== undefined &&
-      Number.isFinite(patch.maxSalaryIDR) &&
-      patch.maxSalaryIDR >= 0
-        ? patch.maxSalaryIDR
-        : existing.maxSalaryIDR;
+    const monthlySalaryIDR =
+      patch.monthlySalaryIDR !== undefined &&
+      Number.isFinite(patch.monthlySalaryIDR) &&
+      patch.monthlySalaryIDR >= 0
+        ? patch.monthlySalaryIDR
+        : existing.monthlySalaryIDR;
 
     const updated: Job = {
       ...existing,
       title,
-      minSalaryIDR: Math.min(rawMin, rawMax),
-      maxSalaryIDR: Math.max(rawMin, rawMax),
+      monthlySalaryIDR,
     };
 
     if (patch.position3D === null) {

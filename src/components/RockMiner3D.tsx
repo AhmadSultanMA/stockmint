@@ -18,7 +18,6 @@ import { clampFloorCoord } from '@/lib/storage';
 import type {
   JobMetrics,
   Position3D,
-  SalaryBasis,
   ThemeMode,
 } from '@/lib/types';
 import { formatIDR, getVisualDripRate } from '@/lib/yield-math';
@@ -39,7 +38,6 @@ export interface RockMiner3DProps {
 
 interface MinerBadgeProps {
   title: string;
-  basis: SalaryBasis;
   rateLabel: string;
   isSelected: boolean;
   theme: ThemeMode;
@@ -69,7 +67,6 @@ function drawRoundedRect(
 
 function MinerBadgeSprite({
   title,
-  basis,
   rateLabel,
   isSelected,
   theme,
@@ -111,7 +108,7 @@ function MinerBadgeSprite({
       ctx.font = '700 38px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
       const titleMetrics = ctx.measureText(trimmedTitle);
 
-      const pillText = `JOB·${basis.toUpperCase()}`;
+      const pillText = 'JOB';
       ctx.font = '700 24px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
       const pillW = ctx.measureText(pillText).width + 28;
       const pillH = 40;
@@ -158,7 +155,7 @@ function MinerBadgeSprite({
     tex.magFilter = LinearFilter;
     tex.needsUpdate = true;
     return tex;
-  }, [title, basis, rateLabel, isSelected, theme]);
+  }, [title, rateLabel, isSelected, theme]);
 
   useEffect(() => {
     return () => {
@@ -210,7 +207,7 @@ export function RockMiner3D({
   const cleanupDragListenersRef = useRef<(() => void) | null>(null);
   const phaseRef = useRef((metric.job.id.charCodeAt(0) || 2) * 0.61);
 
-  const { job, basis, perSecondIDR } = metric;
+  const { job, perSecondIDR } = metric;
   const dripRate = getVisualDripRate(perSecondIDR);
   const isActive = dripRate > 0;
   const isLight = theme === 'light';
@@ -674,7 +671,6 @@ export function RockMiner3D({
       {/* Floating 3D Sprite Telemetry Badge */}
       <MinerBadgeSprite
         title={job.title}
-        basis={basis}
         rateLabel={rateLabel}
         isSelected={isSelected}
         theme={theme}
