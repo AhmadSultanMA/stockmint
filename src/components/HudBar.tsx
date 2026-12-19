@@ -10,6 +10,7 @@ export interface HudBarProps {
   lastSyncedAt: string | null;
   isSyncing: boolean;
   syncError?: string | null;
+  resetCounter?: number;
   onToggleTheme: (next: ThemeMode) => void;
   onSyncQuotes: () => void;
   onOpenAdd: () => void;
@@ -45,7 +46,7 @@ function getAccumulatorDecimals(perSecondIDR: number): number {
   return 2;
 }
 
-const MINTED_STORAGE_KEY = 'stockmint3d:minted:v1';
+export const MINTED_STORAGE_KEY = 'stockmint3d:minted:v1';
 const MAX_OFFLINE_SECONDS = 7 * 24 * 60 * 60; // 7-day offline catch-up cap
 
 interface SavedMintedState {
@@ -98,6 +99,7 @@ export function HudBar({
   lastSyncedAt,
   isSyncing,
   syncError,
+  resetCounter = 0,
   onToggleTheme,
   onSyncQuotes,
   onOpenAdd,
@@ -111,6 +113,24 @@ export function HudBar({
   useEffect(() => {
     rateRef.current = portfolio.totalPerSecondIDR;
   }, [portfolio.totalPerSecondIDR]);
+
+  // Clear live minting counter whenever parent triggers Reset All
+  useEffect(() => {
+    if (resetCounter === 0) {
+      return;
+    }
+    accRef.current = 0;
+    const timer = window.setTimeout(() => {
+      setAccumulatedIDR(0);
+      setOfflineNote(null);
+      try {
+        window.localStorage.removeItem(MINTED_STORAGE_KEY);
+      } catch {
+        // Ignore storage errors on reset.
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [resetCounter]);
 
   // Smooth client-side float accumulator persisted in localStorage with 7-day offline catch-up cap.
   useEffect(() => {

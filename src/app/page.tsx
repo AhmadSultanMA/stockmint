@@ -4,7 +4,7 @@ import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AddHoldingModal } from '@/components/AddHoldingModal';
 import { HoldingsDrawer } from '@/components/HoldingsDrawer';
-import { HudBar } from '@/components/HudBar';
+import { HudBar, MINTED_STORAGE_KEY } from '@/components/HudBar';
 import { MachineManageModal } from '@/components/MachineManageModal';
 import { getLevelProgress } from '@/lib/levels';
 import {
@@ -54,6 +54,7 @@ export default function HomePage() {
   const [managingHoldingId, setManagingHoldingId] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [resetCounter, setResetCounter] = useState(0);
   const syncedSymbolsRef = useRef<Set<string>>(new Set());
   const syncInFlightRef = useRef(false);
 
@@ -361,6 +362,12 @@ export default function HomePage() {
   const handleResetAll = () => {
     syncedSymbolsRef.current.clear();
     const next = resetStorage();
+    try {
+      window.localStorage.removeItem(MINTED_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors on reset.
+    }
+    setResetCounter((prev) => prev + 1);
     setState(next);
     setSelectedHoldingId(null);
     setManagingHoldingId(null);
@@ -384,6 +391,7 @@ export default function HomePage() {
         lastSyncedAt={state.lastSyncedAt}
         isSyncing={isSyncing}
         syncError={syncError}
+        resetCounter={resetCounter}
         onToggleTheme={handleToggleTheme}
         onSyncQuotes={handleManualSync}
         onOpenAdd={handleOpenAdd}
