@@ -1,13 +1,17 @@
 import { BASE_LEVEL_TIER, getLevelTier } from './levels';
 import {
   DEFAULT_SHARES_PER_LOT,
+  MONTHS_PER_YEAR,
   SECONDS_PER_YEAR,
   type DailyQuoteDTO,
   type Holding,
   type HoldingMetrics,
+  type Job,
+  type JobMetrics,
   type Market,
   type PortfolioMetrics,
   type QuoteSource,
+  type SalaryBasis,
 } from './types';
 
 function toNonNegativeFinite(value: number | undefined | null): number | null {
@@ -51,11 +55,45 @@ export function resolveShares(
 
 export interface CalculationOptions {
   /**
-   * When `false` (Real mode), simulated price/yield overrides are ignored so
-   * price and dividend yield come strictly from the daily quote snapshot.
-   * Defaults to `true` (Demo mode / standalone math).
+   * Real mode is the default (`false`): market price and dividend yield come
+   * strictly from the daily quote snapshot.
    */
   allowManualOverrides?: boolean;
+  jobs?: readonly Job[];
+  salaryBasis?: SalaryBasis;
+}
+
+/**
+ * Calculates monthly, annual, and per-second IDR drip for a job's monthly salary range.
+ */
+export function calculateJobMetrics(
+  job: Job,
+  basis: SalaryBasis = 'mid'
+): JobMetrics {
+  const rawMin = toNonNegativeFinite(job.minSalaryIDR) ?? 0;
+  const rawMax = toNonNegativeFinite(job.maxSalaryIDR) ?? rawMin;
+  const minSalary = Math.min(rawMin, rawMax);
+  const maxSalary = Math.max(rawMin, rawMax);
+  const midpointMonthlyIDR = (minSalary + maxSalary) / 2;
+
+  const monthlySalaryIDR =
+    basis === 'min'
+      ? minSalary
+      : basis === 'max'
+        ? maxSalary
+        : midpointMonthlyIDR;
+
+  const annualSalaryIDR = monthlySalaryIDR * MONTHS_PER_YEAR;
+  const perSecondIDR = annualSalaryIDR / SECONDS_PER_YEAR;
+
+  return {
+    job,
+    basis,
+    monthlySalaryIDR,
+    midpointMonthlyIDR,
+    annualSalaryIDR,
+    perSecondIDR,
+  };
 }
 
 /**
@@ -67,7 +105,7 @@ export function calculateHoldingMetrics(
   quote: DailyQuoteDTO | null,
   options?: CalculationOptions
 ): HoldingMetrics {
-  const allowManual = options?.allowManualOverrides ?? true;
+  const allowManual = options?.allowManualOverrides ?? false;
   const shares = resolveShares(holding);
 
   const manualPrice = allowManual
@@ -115,7 +153,7 @@ export function calculateHoldingMetrics(
 }
 
 /**
- * Aggregates metrics across all user holdings using a symbol -> DailyQuote map.
+ * Aggregates metrics across all user holdings and active jobs.
  */
 export function calculatePortfolioMetrics(
   holdings: readonly Holding[],
@@ -125,7 +163,7 @@ export function calculatePortfolioMetrics(
   const holdingMetrics: HoldingMetrics[] = [];
   let totalEquityIDR = 0;
   let totalAnnualDividendIDR = 0;
-  let totalPerSecondIDR = 0;
+  let dividendPerSecondIDR = 0;
   let highestTier = BASE_LEVEL_TIER;
 
   for (const holding of holdings) {
@@ -136,11 +174,26 @@ export function calculatePortfolioMetrics(
     holdingMetrics.push(metrics);
     totalEquityIDR += metrics.equityIDR;
     totalAnnualDividendIDR += metrics.annualDividendIDR;
-    totalPerSecondIDR += metrics.perSecondIDR;
+    dividendPerSecondIDR += metrics.perSecondIDR;
 
     if (metrics.tier.level > highestTier.level) {
       highestTier = metrics.tier;
     }
+  }
+
+  const salaryBasis: SalaryBasis = options?.salaryBasis ?? 'mid';
+  const jobsInput = options?.jobs ?? [];
+  const jobMetrics: JobMetrics[] = [];
+  let totalMonthlySalaryIDR = 0;
+  let totalAnnualSalaryIDR = 0;
+  let salaryPerSecondIDR = 0;
+
+  for (const job of jobsInput) {
+    const jm = calculateJobMetrics(job, salaryBasis);
+    jobMetrics.push(jm);
+    totalMonthlySalaryIDR += jm.monthlySalaryIDR;
+    totalAnnualSalaryIDR += jm.annualSalaryIDR;
+    salaryPerSecondIDR += jm.perSecondIDR;
   }
 
   const weightedYieldPct =
@@ -148,11 +201,18 @@ export function calculatePortfolioMetrics(
 
   return {
     holdings: holdingMetrics,
+    jobs: jobMetrics,
+    salaryBasis,
     totalEquityIDR,
     totalAnnualDividendIDR,
-    totalPerSecondIDR,
+    dividendPerSecondIDR,
+    totalMonthlySalaryIDR,
+    totalAnnualSalaryIDR,
+    salaryPerSecondIDR,
+    totalPerSecondIDR: dividendPerSecondIDR + salaryPerSecondIDR,
     weightedYieldPct,
     machineCount: holdingMetrics.length,
+    jobCount: jobMetrics.length,
     highestTier,
   };
 }

@@ -6,7 +6,10 @@ export type LevelTierId = 1 | 2 | 3 | 4 | 5;
 
 export type ThemeMode = 'dark' | 'light';
 
+export type SalaryBasis = 'min' | 'mid' | 'max';
+
 export const SECONDS_PER_YEAR = 31_536_000;
+export const MONTHS_PER_YEAR = 12;
 
 /**
  * Half-extent (in world units) of the draggable 3D factory floor bounds [-28, 28].
@@ -58,6 +61,30 @@ export interface Holding {
 }
 
 /**
+ * User job / active income role persisted in browser localStorage.
+ */
+export interface Job {
+  id: string;
+  title: string;
+  minSalaryIDR: number;
+  maxSalaryIDR: number;
+  position3D?: Position3D;
+  createdAt: string;
+}
+
+/**
+ * Derived calculation output for a single job based on selected salary basis.
+ */
+export interface JobMetrics {
+  job: Job;
+  basis: SalaryBasis;
+  monthlySalaryIDR: number;
+  midpointMonthlyIDR: number;
+  annualSalaryIDR: number;
+  perSecondIDR: number;
+}
+
+/**
  * Machine progression tier derived from a holding's IDR equity.
  */
 export interface LevelTier {
@@ -88,15 +115,22 @@ export interface HoldingMetrics {
 }
 
 /**
- * Aggregated calculation output across the user's portfolio.
+ * Aggregated calculation output across the user's portfolio and jobs.
  */
 export interface PortfolioMetrics {
   holdings: HoldingMetrics[];
+  jobs: JobMetrics[];
+  salaryBasis: SalaryBasis;
   totalEquityIDR: number;
   totalAnnualDividendIDR: number;
+  dividendPerSecondIDR: number;
+  totalMonthlySalaryIDR: number;
+  totalAnnualSalaryIDR: number;
+  salaryPerSecondIDR: number;
   totalPerSecondIDR: number;
   weightedYieldPct: number;
   machineCount: number;
+  jobCount: number;
   highestTier: LevelTier;
 }
 
@@ -105,6 +139,8 @@ export interface PortfolioMetrics {
  */
 export interface LocalStorageState {
   holdings: Holding[];
+  jobs: Job[];
+  salaryBasis: SalaryBasis;
   quotesCache: Record<string, DailyQuoteDTO>;
   lastSyncedAt: string | null;
   theme?: ThemeMode;

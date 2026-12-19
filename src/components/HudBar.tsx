@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import type { PortfolioMetrics, ThemeMode } from '@/lib/types';
+import type { PortfolioMetrics, SalaryBasis, ThemeMode } from '@/lib/types';
 import { formatIDR } from '@/lib/yield-math';
 
 export interface HudBarProps {
@@ -12,8 +12,10 @@ export interface HudBarProps {
   syncError?: string | null;
   resetCounter?: number;
   onToggleTheme: (next: ThemeMode) => void;
+  onChangeSalaryBasis: (basis: SalaryBasis) => void;
   onSyncQuotes: () => void;
   onOpenAdd: () => void;
+  onOpenAddJob: () => void;
   onOpenHoldings: () => void;
 }
 
@@ -101,8 +103,10 @@ export function HudBar({
   syncError,
   resetCounter = 0,
   onToggleTheme,
+  onChangeSalaryBasis,
   onSyncQuotes,
   onOpenAdd,
+  onOpenAddJob,
   onOpenHoldings,
 }: HudBarProps) {
   const [accumulatedIDR, setAccumulatedIDR] = useState(0);
@@ -114,7 +118,6 @@ export function HudBar({
     rateRef.current = portfolio.totalPerSecondIDR;
   }, [portfolio.totalPerSecondIDR]);
 
-  // Clear live minting counter whenever parent triggers Reset All
   useEffect(() => {
     if (resetCounter === 0) {
       return;
@@ -148,7 +151,6 @@ export function HudBar({
     let appliedOfflineCredit = !saved.hasSavedRecord || cappedOfflineSec < 2;
 
     const persistNow = () => {
-      // Avoid stamping updatedAtMs before offline credit has been applied on hydration
       if (!appliedOfflineCredit && rateRef.current <= 0) {
         return;
       }
@@ -160,7 +162,6 @@ export function HudBar({
       lastFrameMs = nowMs;
 
       const rate = rateRef.current;
-      // Apply capped (<= 7d) background earnings once portfolio rate finishes hydrating
       if (!appliedOfflineCredit && Number.isFinite(rate) && rate > 0) {
         appliedOfflineCredit = true;
         const offlineEarned = cappedOfflineSec * rate;
@@ -209,8 +210,11 @@ export function HudBar({
   }, []);
 
   const rateDecimals = getAccumulatorDecimals(portfolio.totalPerSecondIDR);
+  const divDecimals = getAccumulatorDecimals(portfolio.dividendPerSecondIDR);
+  const salDecimals = getAccumulatorDecimals(portfolio.salaryPerSecondIDR);
   const isMinting = portfolio.totalPerSecondIDR > 0;
   const isLight = theme === 'light';
+  const totalEntities = portfolio.machineCount + portfolio.jobCount;
 
   return (
     <header
@@ -266,7 +270,9 @@ export function HudBar({
                 }`}
               >
                 {portfolio.machineCount}{' '}
-                {portfolio.machineCount === 1 ? 'machine' : 'machines'} · Daily sync:{' '}
+                {portfolio.machineCount === 1 ? 'machine' : 'machines'} ·{' '}
+                {portfolio.jobCount}{' '}
+                {portfolio.jobCount === 1 ? 'miner' : 'miners'} · Daily sync:{' '}
                 <span className={isLight ? 'text-slate-700' : 'text-zinc-300'}>
                   {formatSyncTimestamp(lastSyncedAt)}
                 </span>
@@ -322,7 +328,19 @@ export function HudBar({
                   : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
               }`}
             >
-              <span>+ Add</span>
+              <span>+ Add Stock</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenAddJob}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition focus:outline-none focus:ring-2 focus:ring-amber-400/70 ${
+                isLight
+                  ? 'border-amber-500/45 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                  : 'border-amber-500/45 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+              }`}
+            >
+              <span>+ Add Job</span>
             </button>
 
             <button
@@ -334,7 +352,7 @@ export function HudBar({
                   : 'border-emerald-500/50 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30'
               }`}
             >
-              <span>Holdings</span>
+              <span>Floor</span>
               <span
                 className={`rounded px-1.5 py-0.5 font-mono text-[11px] tabular-nums ${
                   isLight
@@ -342,7 +360,7 @@ export function HudBar({
                     : 'bg-emerald-400/20 text-emerald-200'
                 }`}
               >
-                {portfolio.machineCount}
+                {totalEntities}
               </span>
             </button>
           </div>
@@ -350,7 +368,7 @@ export function HudBar({
 
         {/* Metrics Telemetry Row */}
         <div
-          className={`grid grid-cols-2 gap-2 border-t pt-2.5 sm:grid-cols-3 ${
+          className={`grid grid-cols-2 gap-2 border-t pt-2.5 lg:grid-cols-4 ${
             isLight ? 'border-slate-200/80' : 'border-zinc-800/80'
           }`}
         >
@@ -370,7 +388,7 @@ export function HudBar({
               Total Equity (IDR)
             </div>
             <div
-              className={`mt-0.5 truncate font-mono text-sm font-semibold tabular-nums sm:text-lg ${
+              className={`mt-0.5 truncate font-mono text-sm font-semibold tabular-nums sm:text-base ${
                 isLight ? 'text-slate-900' : 'text-zinc-50'
               }`}
             >
@@ -378,7 +396,7 @@ export function HudBar({
             </div>
           </div>
 
-          {/* Predicted Annual Yield */}
+          {/* Passive Dividend Yield */}
           <div
             className={`rounded-xl border px-2.5 py-1.5 sm:px-3 sm:py-2 ${
               isLight
@@ -391,7 +409,7 @@ export function HudBar({
                 isLight ? 'text-slate-500' : 'text-zinc-400'
               }`}
             >
-              <span className="truncate">Annual Yield</span>
+              <span className="truncate">Passive Dividend</span>
               <span
                 className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
                   isLight
@@ -403,7 +421,7 @@ export function HudBar({
               </span>
             </div>
             <div
-              className={`mt-0.5 truncate font-mono text-sm font-semibold tabular-nums sm:text-lg ${
+              className={`mt-0.5 truncate font-mono text-sm font-semibold tabular-nums sm:text-base ${
                 isLight ? 'text-slate-900' : 'text-zinc-50'
               }`}
             >
@@ -416,24 +434,95 @@ export function HudBar({
                 /yr
               </span>
             </div>
+            <div
+              className={`font-mono text-[10px] tabular-nums ${
+                isLight ? 'text-emerald-700' : 'text-emerald-300/80'
+              }`}
+            >
+              +{formatIDR(portfolio.dividendPerSecondIDR, { decimals: divDecimals })}/s
+            </div>
           </div>
 
-          {/* Live Accumulating IDR/s Counter */}
+          {/* Active Annual Salary (Jobs / Miners) */}
           <div
-            className={`col-span-2 rounded-xl border px-2.5 py-1.5 sm:col-span-1 sm:px-3 sm:py-2 ${
+            className={`rounded-xl border px-2.5 py-1.5 sm:px-3 sm:py-2 ${
+              isLight
+                ? 'border-amber-200/80 bg-amber-50/60'
+                : 'border-amber-500/20 bg-zinc-900/60'
+            }`}
+          >
+            <div
+              className={`flex items-center justify-between gap-1 text-[10px] font-medium uppercase tracking-wider sm:text-[11px] ${
+                isLight ? 'text-amber-800' : 'text-amber-300/90'
+              }`}
+            >
+              <span className="truncate">Annual Salary</span>
+              <div
+                className={`inline-flex shrink-0 rounded border p-0.5 font-mono text-[9px] ${
+                  isLight
+                    ? 'border-amber-300 bg-white/80'
+                    : 'border-amber-500/30 bg-zinc-950/70'
+                }`}
+                role="group"
+                aria-label="Salary range view"
+              >
+                {(['min', 'mid', 'max'] as const).map((b) => (
+                  <button
+                    key={b}
+                    type="button"
+                    onClick={() => onChangeSalaryBasis(b)}
+                    className={`rounded px-1 py-0.2 uppercase transition ${
+                      portfolio.salaryBasis === b
+                        ? 'bg-amber-500 font-bold text-zinc-950'
+                        : isLight
+                          ? 'text-slate-600 hover:text-slate-900'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {b}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div
+              className={`mt-0.5 truncate font-mono text-sm font-semibold tabular-nums sm:text-base ${
+                isLight ? 'text-slate-900' : 'text-zinc-50'
+              }`}
+            >
+              {formatIDR(portfolio.totalAnnualSalaryIDR)}
+              <span
+                className={`ml-1 text-xs font-normal ${
+                  isLight ? 'text-slate-500' : 'text-zinc-400'
+                }`}
+              >
+                /yr
+              </span>
+            </div>
+            <div
+              className={`font-mono text-[10px] tabular-nums ${
+                isLight ? 'text-amber-700' : 'text-amber-300/80'
+              }`}
+            >
+              +{formatIDR(portfolio.salaryPerSecondIDR, { decimals: salDecimals })}/s
+            </div>
+          </div>
+
+          {/* Combined Live Accumulating IDR/s Counter */}
+          <div
+            className={`rounded-xl border px-2.5 py-1.5 sm:px-3 sm:py-2 ${
               isLight
                 ? 'border-emerald-300/80 bg-emerald-50/90'
                 : 'border-emerald-500/25 bg-emerald-950/25'
             }`}
           >
             <div
-              className={`flex items-center justify-between gap-2 text-[11px] font-medium uppercase tracking-wider ${
+              className={`flex items-center justify-between gap-2 text-[10px] font-medium uppercase tracking-wider sm:text-[11px] ${
                 isLight ? 'text-emerald-800' : 'text-emerald-300/90'
               }`}
             >
-              <span className="inline-flex items-center gap-1.5">
+              <span className="inline-flex items-center gap-1.5 truncate">
                 <span
-                  className={`h-2 w-2 rounded-full ${
+                  className={`h-2 w-2 shrink-0 rounded-full ${
                     isMinting
                       ? 'animate-pulse bg-emerald-500'
                       : isLight
@@ -441,7 +530,7 @@ export function HudBar({
                         : 'bg-zinc-600'
                   }`}
                 />
-                Live Minting (Saved)
+                <span className="truncate">Combined Flow</span>
               </span>
               {accumulatedIDR > 0 && (
                 <button
@@ -464,7 +553,7 @@ export function HudBar({
             </div>
             <div className="mt-0.5 flex flex-wrap items-baseline justify-between gap-x-2">
               <span
-                className={`font-mono text-base font-semibold tabular-nums sm:text-lg ${
+                className={`font-mono text-sm font-semibold tabular-nums sm:text-base ${
                   isLight ? 'text-emerald-700' : 'text-emerald-300'
                 }`}
               >

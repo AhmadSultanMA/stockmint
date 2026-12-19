@@ -18,16 +18,29 @@ import {
 } from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { MoneyMachine3D, getMachineNozzleOffset } from './MoneyMachine3D';
+import { RockMiner3D, getMinerImpactOffset } from './RockMiner3D';
 import { clampFloorCoord } from '@/lib/storage';
-import type { HoldingMetrics, Position3D, ThemeMode } from '@/lib/types';
+import type {
+  HoldingMetrics,
+  JobMetrics,
+  Position3D,
+  ThemeMode,
+} from '@/lib/types';
 import { getVisualDripRate } from '@/lib/yield-math';
+
+export type SelectedEntity =
+  | { kind: 'holding'; id: string }
+  | { kind: 'job'; id: string }
+  | null;
 
 export interface FactorySceneProps {
   holdingsMetrics: readonly HoldingMetrics[];
-  selectedHoldingId: string | null;
+  jobsMetrics: readonly JobMetrics[];
+  selectedEntity: SelectedEntity;
   theme: ThemeMode;
-  onSelectHolding: (holdingId: string | null) => void;
-  onUpdatePosition: (holdingId: string, position: Position3D) => void;
+  onSelectEntity: (entity: SelectedEntity) => void;
+  onUpdateHoldingPosition: (holdingId: string, position: Position3D) => void;
+  onUpdateJobPosition: (jobId: string, position: Position3D) => void;
 }
 
 const SPACING_X = 4.35;
@@ -56,21 +69,27 @@ export function computeMachineLayout(
   return positions;
 }
 
-const MAX_COINS = 220;
-const MAX_BILLS = 220;
+const MAX_COINS = 240;
+const MAX_BILLS = 240;
 const PARTICLE_TTL_SEC = 1.25;
 const STRIDE = 9; // active, x, y, z, vx, vy, vz, age, spin
 
+interface DripEmitter {
+  position: [number, number, number];
+  offset: [number, number, number];
+  perSecondIDR: number;
+  billMode: 'coins' | 'mixed' | 'bills';
+}
+
 interface DripSystemProps {
-  holdingsMetrics: readonly HoldingMetrics[];
-  positions: ReadonlyArray<[number, number, number]>;
+  emitters: readonly DripEmitter[];
 }
 
 /**
- * Dual instanced particle pools (IDR gold coins + emerald Rupiah bills).
- * Zero allocations inside `useFrame` and bounded spawn rates for steady 60fps.
+ * Dual instanced particle pools (IDR gold coins + emerald Rupiah bills)
+ * shared across both stock MoneyMachine3D units and job RockMiner3D workers.
  */
-function InstancedDripParticles({ holdingsMetrics, positions }: DripSystemProps) {
+function InstancedDripParticles({ emitters }: DripSystemProps) {
   const coinMeshRef = useRef<InstancedMesh | null>(null);
   const billMeshRef = useRef<InstancedMesh | null>(null);
 
@@ -81,7 +100,6 @@ function InstancedDripParticles({ holdingsMetrics, positions }: DripSystemProps)
   const spawnAccRef = useRef<Float32Array>(new Float32Array(64));
   const dummy = useMemo(() => new Object3D(), []);
 
-  // Hide all instances initially and dispose GPU instance buffers on unmount
   useEffect(() => {
     const coins = coinMeshRef.current;
     const bills = billMeshRef.current;
@@ -109,7 +127,7 @@ function InstancedDripParticles({ holdingsMetrics, positions }: DripSystemProps)
 
   useFrame((_, rawDelta) => {
     const delta = Math.min(rawDelta, 0.05);
-    const count = holdingsMetrics.length;
+    const count = emitters.length;
 
     if (spawnAccRef.current.length < count) {
       spawnAccRef.current = new Float32Array(Math.max(count * 2, 64));
@@ -120,15 +138,13 @@ function InstancedDripParticles({ holdingsMetrics, positions }: DripSystemProps)
     const coinData = coinDataRef.current;
     const billData = billDataRef.current;
 
-    // 1. Spawn due particles from active machines
     for (let i = 0; i < count; i += 1) {
-      const metric = holdingsMetrics[i];
-      const pos = positions[i];
-      if (!metric || !pos) {
+      const emitter = emitters[i];
+      if (!emitter) {
         continue;
       }
 
-      const rate = getVisualDripRate(metric.perSecondIDR);
+      const rate = getVisualDripRate(emitter.perSecondIDR);
       if (rate <= 0) {
         spawnAccRef.current[i] = 0;
         continue;
@@ -142,10 +158,10 @@ function InstancedDripParticles({ holdingsMetrics, positions }: DripSystemProps)
         continue;
       }
 
-      const nozzle = getMachineNozzleOffset(metric.tier.level);
+      const { position: pos, offset: nozzle, billMode } = emitter;
       const emitBill =
-        metric.tier.level >= 4 ||
-        (metric.tier.level === 3 && ((coinCursorRef.current + i) & 1) === 0);
+        billMode === 'bills' ||
+        (billMode === 'mixed' && ((coinCursorRef.current + i) & 1) === 0);
 
       for (let s = 0; s < toSpawn; s += 1) {
         const targetBuf = emitBill ? billData : coinData;
@@ -173,7 +189,6 @@ function InstancedDripParticles({ holdingsMetrics, positions }: DripSystemProps)
       }
     }
 
-    // 2. Step physics & write matrices
     const stepPool = (
       buf: Float32Array,
       max: number,
@@ -237,7 +252,6 @@ function InstancedDripParticles({ holdingsMetrics, positions }: DripSystemProps)
 
   return (
     <group>
-      {/* Golden IDR Coins */}
       <instancedMesh
         ref={coinMeshRef}
         args={[undefined, undefined, MAX_COINS]}
@@ -253,7 +267,6 @@ function InstancedDripParticles({ holdingsMetrics, positions }: DripSystemProps)
         />
       </instancedMesh>
 
-      {/* Sovereign Emerald IDR Bills */}
       <instancedMesh
         ref={billMeshRef}
         args={[undefined, undefined, MAX_BILLS]}
@@ -273,18 +286,18 @@ function InstancedDripParticles({ holdingsMetrics, positions }: DripSystemProps)
 }
 
 interface CameraRigProps {
-  selectedHoldingId: string | null;
+  selectedKey: string | null;
   selectedPosition: [number, number, number] | null;
-  machineCount: number;
-  isDraggingMachine: boolean;
+  entityCount: number;
+  isDraggingEntity: boolean;
   controlsRef: MutableRefObject<OrbitControlsImpl | null>;
 }
 
 function CameraRig({
-  selectedHoldingId,
+  selectedKey,
   selectedPosition,
-  machineCount,
-  isDraggingMachine,
+  entityCount,
+  isDraggingEntity,
   controlsRef,
 }: CameraRigProps) {
   const { size } = useThree();
@@ -299,10 +312,9 @@ function CameraRig({
 
   const isPortrait = size.width < 640;
 
-  // Focus camera only when selection ID, count, or orientation changes — never mid-drag
   useEffect(() => {
     const pos = selectedPositionRef.current;
-    if (selectedHoldingId && pos) {
+    if (selectedKey && pos) {
       const [x, , z] = pos;
       const dist = isPortrait ? 5.6 : 4.3;
       goalTargetRef.current.set(x, 1.15, z);
@@ -311,7 +323,7 @@ function CameraRig({
       return;
     }
 
-    const cols = Math.max(1, Math.ceil(Math.sqrt(Math.max(1, machineCount))));
+    const cols = Math.max(1, Math.ceil(Math.sqrt(Math.max(1, entityCount))));
     const spread = Math.max(1, cols - 1) * SPACING_X;
     const baseZ = (isPortrait ? 8.8 : 6.8) + spread * (isPortrait ? 0.95 : 0.72);
     const baseY = (isPortrait ? 6.2 : 5.0) + spread * 0.42;
@@ -319,10 +331,10 @@ function CameraRig({
     goalTargetRef.current.set(0, 0.85, 0);
     goalPosRef.current.set(0, baseY, baseZ);
     isTweeningRef.current = true;
-  }, [selectedHoldingId, machineCount, isPortrait]);
+  }, [selectedKey, entityCount, isPortrait]);
 
   useFrame(({ camera }, rawDelta) => {
-    if (isDraggingMachine) {
+    if (isDraggingEntity) {
       isTweeningRef.current = false;
       return;
     }
@@ -384,14 +396,13 @@ function CameraRig({
     <OrbitControls
       ref={controlsRef}
       makeDefault
-      enabled={!isDraggingMachine}
+      enabled={!isDraggingEntity}
       enableDamping
       dampingFactor={0.08}
       minDistance={2.8}
       maxDistance={42}
       maxPolarAngle={Math.PI / 2 - 0.06}
       onStart={() => {
-        // Yield immediately when the user manually orbits/pans/zooms
         isTweeningRef.current = false;
       }}
     />
@@ -414,14 +425,17 @@ function detectWebGLSupport(): boolean {
 
 export function FactoryScene({
   holdingsMetrics,
-  selectedHoldingId,
+  jobsMetrics,
+  selectedEntity,
   theme,
-  onSelectHolding,
-  onUpdatePosition,
+  onSelectEntity,
+  onUpdateHoldingPosition,
+  onUpdateJobPosition,
 }: FactorySceneProps) {
   const [webglSupported] = useState<boolean>(() => detectWebGLSupport());
-  const [isDraggingMachine, setIsDraggingMachine] = useState(false);
+  const [isDraggingEntity, setIsDraggingEntity] = useState(false);
   const [activeDrag, setActiveDrag] = useState<{
+    kind: 'holding' | 'job';
     id: string;
     x: number;
     z: number;
@@ -440,33 +454,57 @@ export function FactoryScene({
     if (controlsRef.current) {
       controlsRef.current.enabled = !dragging;
     }
-    setIsDraggingMachine(dragging);
+    setIsDraggingEntity(dragging);
     if (!dragging) {
       setActiveDrag(null);
     }
   }, []);
 
-  const handleDragMove = useCallback((holdingId: string, x: number, z: number) => {
-    setActiveDrag({ id: holdingId, x, z });
-  }, []);
+  const handleHoldingDragMove = useCallback(
+    (holdingId: string, x: number, z: number) => {
+      setActiveDrag({ kind: 'holding', id: holdingId, x, z });
+    },
+    []
+  );
 
-  const handleDragCommit = useCallback(
+  const handleJobDragMove = useCallback(
+    (jobId: string, x: number, z: number) => {
+      setActiveDrag({ kind: 'job', id: jobId, x, z });
+    },
+    []
+  );
+
+  const handleHoldingDragCommit = useCallback(
     (holdingId: string, pos: Position3D) => {
       lastDragCommitMsRef.current = Date.now();
       setActiveDrag(null);
-      onUpdatePosition(holdingId, pos);
+      onUpdateHoldingPosition(holdingId, pos);
     },
-    [onUpdatePosition]
+    [onUpdateHoldingPosition]
   );
 
+  const handleJobDragCommit = useCallback(
+    (jobId: string, pos: Position3D) => {
+      lastDragCommitMsRef.current = Date.now();
+      setActiveDrag(null);
+      onUpdateJobPosition(jobId, pos);
+    },
+    [onUpdateJobPosition]
+  );
+
+  const totalEntities = holdingsMetrics.length + jobsMetrics.length;
   const gridPositions = useMemo(
-    () => computeMachineLayout(holdingsMetrics.length),
-    [holdingsMetrics.length]
+    () => computeMachineLayout(totalEntities),
+    [totalEntities]
   );
 
-  const positions = useMemo<Array<[number, number, number]>>(() => {
+  const holdingPositions = useMemo<Array<[number, number, number]>>(() => {
     return holdingsMetrics.map((metric, idx) => {
-      if (activeDrag && activeDrag.id === metric.holding.id) {
+      if (
+        activeDrag &&
+        activeDrag.kind === 'holding' &&
+        activeDrag.id === metric.holding.id
+      ) {
         return [activeDrag.x, 0, activeDrag.z];
       }
       if (metric.holding.position3D) {
@@ -480,15 +518,87 @@ export function FactoryScene({
     });
   }, [holdingsMetrics, gridPositions, activeDrag]);
 
+  const jobPositions = useMemo<Array<[number, number, number]>>(() => {
+    const offset = holdingsMetrics.length;
+    return jobsMetrics.map((metric, idx) => {
+      if (
+        activeDrag &&
+        activeDrag.kind === 'job' &&
+        activeDrag.id === metric.job.id
+      ) {
+        return [activeDrag.x, 0, activeDrag.z];
+      }
+      if (metric.job.position3D) {
+        return [
+          clampFloorCoord(metric.job.position3D.x),
+          0,
+          clampFloorCoord(metric.job.position3D.z),
+        ];
+      }
+      return gridPositions[offset + idx] ?? [0, 0, 0];
+    });
+  }, [jobsMetrics, holdingsMetrics.length, gridPositions, activeDrag]);
+
+  const dripEmitters = useMemo<DripEmitter[]>(() => {
+    const list: DripEmitter[] = [];
+    for (let i = 0; i < holdingsMetrics.length; i += 1) {
+      const m = holdingsMetrics[i];
+      const pos = holdingPositions[i];
+      if (!m || !pos) {
+        continue;
+      }
+      list.push({
+        position: pos,
+        offset: getMachineNozzleOffset(m.tier.level),
+        perSecondIDR: m.perSecondIDR,
+        billMode:
+          m.tier.level >= 4
+            ? 'bills'
+            : m.tier.level === 3
+              ? 'mixed'
+              : 'coins',
+      });
+    }
+    const minerImpact = getMinerImpactOffset();
+    for (let i = 0; i < jobsMetrics.length; i += 1) {
+      const jm = jobsMetrics[i];
+      const pos = jobPositions[i];
+      if (!jm || !pos) {
+        continue;
+      }
+      list.push({
+        position: pos,
+        offset: minerImpact,
+        perSecondIDR: jm.perSecondIDR,
+        billMode: jm.monthlySalaryIDR >= 15_000_000 ? 'mixed' : 'coins',
+      });
+    }
+    return list;
+  }, [holdingsMetrics, holdingPositions, jobsMetrics, jobPositions]);
+
   const selectedPosition = useMemo<[number, number, number] | null>(() => {
-    if (!selectedHoldingId) {
+    if (!selectedEntity) {
       return null;
     }
-    const idx = holdingsMetrics.findIndex(
-      (m) => m.holding.id === selectedHoldingId
-    );
-    return idx >= 0 ? (positions[idx] ?? null) : null;
-  }, [selectedHoldingId, holdingsMetrics, positions]);
+    if (selectedEntity.kind === 'holding') {
+      const idx = holdingsMetrics.findIndex(
+        (m) => m.holding.id === selectedEntity.id
+      );
+      return idx >= 0 ? (holdingPositions[idx] ?? null) : null;
+    }
+    const idx = jobsMetrics.findIndex((m) => m.job.id === selectedEntity.id);
+    return idx >= 0 ? (jobPositions[idx] ?? null) : null;
+  }, [
+    selectedEntity,
+    holdingsMetrics,
+    holdingPositions,
+    jobsMetrics,
+    jobPositions,
+  ]);
+
+  const selectedKey = selectedEntity
+    ? `${selectedEntity.kind}:${selectedEntity.id}`
+    : null;
 
   if (!webglSupported) {
     return (
@@ -513,7 +623,7 @@ export function FactoryScene({
             }`}
           >
             Your browser or device does not currently expose WebGL hardware
-            acceleration. Your live IDR dividend counter and holdings drawer
+            acceleration. Your live IDR income counter and portfolio drawer
             remain fully operational above.
           </p>
         </div>
@@ -530,12 +640,12 @@ export function FactoryScene({
         camera={{ position: [0, 7.2, 11], fov: 44, near: 0.1, far: 140 }}
         onPointerMissed={() => {
           if (
-            isDraggingMachine ||
+            isDraggingEntity ||
             Date.now() - lastDragCommitMsRef.current < 180
           ) {
             return;
           }
-          onSelectHolding(null);
+          onSelectEntity(null);
         }}
       >
         <color
@@ -547,7 +657,6 @@ export function FactoryScene({
           args={[isLight ? '#eef2f6' : '#09090b', 24, 62]}
         />
 
-        {/* Studio Industrial Lighting (zero external HDRI fetches) */}
         <ambientLight intensity={isLight ? 1.15 : 0.78} />
         <hemisphereLight
           args={
@@ -602,33 +711,51 @@ export function FactoryScene({
           position={[0, 0.01, 0]}
         />
 
-        {/* 1 Machine per Holding */}
+        {/* 1 Money Machine per Stock Holding */}
         {holdingsMetrics.map((metric, idx) => (
           <MoneyMachine3D
             key={metric.holding.id}
             metric={metric}
-            position={positions[idx] ?? [0, 0, 0]}
-            isSelected={selectedHoldingId === metric.holding.id}
+            position={holdingPositions[idx] ?? [0, 0, 0]}
+            isSelected={
+              selectedEntity?.kind === 'holding' &&
+              selectedEntity.id === metric.holding.id
+            }
             theme={theme}
-            onSelect={(id) => onSelectHolding(id)}
+            onSelect={(id) => onSelectEntity({ kind: 'holding', id })}
             onDragStateChange={handleDragStateChange}
-            onDragMove={handleDragMove}
-            onDragCommit={handleDragCommit}
+            onDragMove={handleHoldingDragMove}
+            onDragCommit={handleHoldingDragCommit}
           />
         ))}
 
-        {/* Instanced Coin & Bill Drip System */}
-        <InstancedDripParticles
-          holdingsMetrics={holdingsMetrics}
-          positions={positions}
-        />
+        {/* 1 Rock-Mining Worker per Job */}
+        {jobsMetrics.map((metric, idx) => (
+          <RockMiner3D
+            key={metric.job.id}
+            metric={metric}
+            position={jobPositions[idx] ?? [0, 0, 0]}
+            isSelected={
+              selectedEntity?.kind === 'job' &&
+              selectedEntity.id === metric.job.id
+            }
+            theme={theme}
+            onSelect={(id) => onSelectEntity({ kind: 'job', id })}
+            onDragStateChange={handleDragStateChange}
+            onDragMove={handleJobDragMove}
+            onDragCommit={handleJobDragCommit}
+          />
+        ))}
+
+        {/* Shared Instanced Coin & Bill Drip System */}
+        <InstancedDripParticles emitters={dripEmitters} />
 
         {/* Smooth Click-to-Inspect & Overview Camera Rig */}
         <CameraRig
-          selectedHoldingId={selectedHoldingId}
+          selectedKey={selectedKey}
           selectedPosition={selectedPosition}
-          machineCount={holdingsMetrics.length}
-          isDraggingMachine={isDraggingMachine}
+          entityCount={totalEntities}
+          isDraggingEntity={isDraggingEntity}
           controlsRef={controlsRef}
         />
       </Canvas>

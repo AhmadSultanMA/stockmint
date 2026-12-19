@@ -3,31 +3,46 @@
 import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AddHoldingModal } from '@/components/AddHoldingModal';
+import { AddJobModal } from '@/components/AddJobModal';
+import type { SelectedEntity } from '@/components/FactoryScene';
 import { HoldingsDrawer } from '@/components/HoldingsDrawer';
 import { HudBar, MINTED_STORAGE_KEY } from '@/components/HudBar';
+import { JobManageModal } from '@/components/JobManageModal';
 import { MachineManageModal } from '@/components/MachineManageModal';
 import { getLevelProgress } from '@/lib/levels';
 import {
   addHolding,
+  addJob,
   createEmptyState,
   deleteHolding,
+  deleteJob,
   loadState,
   mergeQuotesCache,
   removeQuoteFromCache,
   resetStorage,
+  setSalaryBasisPreference,
   setThemePreference,
   updateHolding,
   updateHoldingPosition,
+  updateJob,
+  updateJobPosition,
   type NewHoldingInput,
+  type NewJobInput,
   type UpdateHoldingInput,
+  type UpdateJobInput,
 } from '@/lib/storage';
 import type {
   DailyQuoteDTO,
   LocalStorageState,
   Position3D,
+  SalaryBasis,
   ThemeMode,
 } from '@/lib/types';
-import { calculatePortfolioMetrics, formatIDR, normalizeTicker } from '@/lib/yield-math';
+import {
+  calculatePortfolioMetrics,
+  formatIDR,
+  normalizeTicker,
+} from '@/lib/yield-math';
 
 const FactoryScene = dynamic(
   () => import('@/components/FactoryScene').then((mod) => mod.FactoryScene),
@@ -48,17 +63,19 @@ export default function HomePage() {
   const [hydrated, setHydrated] = useState(false);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isAddJobModalOpen, setIsAddJobModalOpen] = useState(false);
   const [catalogQuotes, setCatalogQuotes] = useState<DailyQuoteDTO[]>([]);
   const [isLoadingCatalog, setIsLoadingCatalog] = useState(false);
-  const [selectedHoldingId, setSelectedHoldingId] = useState<string | null>(null);
+  const [selectedEntity, setSelectedEntity] = useState<SelectedEntity>(null);
   const [managingHoldingId, setManagingHoldingId] = useState<string | null>(null);
+  const [managingJobId, setManagingJobId] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [resetCounter, setResetCounter] = useState(0);
   const syncedSymbolsRef = useRef<Set<string>>(new Set());
   const syncInFlightRef = useRef(false);
 
-  // Hydrate from browser localStorage; start brand-new users with an empty factory (0 machines)
+  // Hydrate from browser localStorage; start brand-new users with an empty factory (0 entities)
   useEffect(() => {
     const timer = window.setTimeout(() => {
       const initial = loadState();
@@ -78,26 +95,44 @@ export default function HomePage() {
     () =>
       calculatePortfolioMetrics(state.holdings, state.quotesCache, {
         allowManualOverrides: false,
+        jobs: state.jobs,
+        salaryBasis: state.salaryBasis,
       }),
-    [state.holdings, state.quotesCache]
+    [state.holdings, state.quotesCache, state.jobs, state.salaryBasis]
   );
 
-  const selectedMetric = useMemo(
+  const selectedHoldingMetric = useMemo(
     () =>
-      selectedHoldingId
-        ? portfolio.holdings.find((m) => m.holding.id === selectedHoldingId) ??
+      selectedEntity?.kind === 'holding'
+        ? portfolio.holdings.find((m) => m.holding.id === selectedEntity.id) ??
           null
         : null,
-    [portfolio.holdings, selectedHoldingId]
+    [portfolio.holdings, selectedEntity]
   );
 
-  const managedMetric = useMemo(
+  const selectedJobMetric = useMemo(
+    () =>
+      selectedEntity?.kind === 'job'
+        ? portfolio.jobs.find((m) => m.job.id === selectedEntity.id) ?? null
+        : null,
+    [portfolio.jobs, selectedEntity]
+  );
+
+  const managedHoldingMetric = useMemo(
     () =>
       managingHoldingId
         ? portfolio.holdings.find((m) => m.holding.id === managingHoldingId) ??
           null
         : null,
     [portfolio.holdings, managingHoldingId]
+  );
+
+  const managedJobMetric = useMemo(
+    () =>
+      managingJobId
+        ? portfolio.jobs.find((m) => m.job.id === managingJobId) ?? null
+        : null,
+    [portfolio.jobs, managingJobId]
   );
 
   const syncQuotesForSymbols = useCallback(async (symbols: readonly string[]) => {
@@ -138,7 +173,7 @@ export default function HomePage() {
       setSyncError(
         err instanceof Error
           ? err.message
-          : 'Offline mode — using cached/manual quotes.'
+          : 'Offline mode — using cached quotes.'
       );
     } finally {
       syncInFlightRef.current = false;
@@ -146,8 +181,7 @@ export default function HomePage() {
     }
   }, []);
 
-  // Once-daily client sync guard: fetch /api/quotes only when cache is >24h old
-  // or when the user adds a ticker not yet present in localStorage quotesCache.
+  // Once-daily client sync guard
   useEffect(() => {
     if (!hydrated || state.holdings.length === 0) {
       return;
@@ -203,7 +237,7 @@ export default function HomePage() {
       )
     );
     if (allSymbols.length === 0) {
-      setSyncError('Add at least one holding before syncing quotes.');
+      setSyncError('Add at least one stock holding before syncing quotes.');
       return;
     }
     void syncQuotesForSymbols(allSymbols);
@@ -219,6 +253,10 @@ export default function HomePage() {
 
   const handleToggleTheme = (nextTheme: ThemeMode) => {
     setState(setThemePreference(nextTheme));
+  };
+
+  const handleChangeSalaryBasis = (basis: SalaryBasis) => {
+    setState(setSalaryBasisPreference(basis));
   };
 
   const loadCatalog = useCallback(async () => {
@@ -242,11 +280,20 @@ export default function HomePage() {
   const handleOpenAdd = () => {
     setIsDrawerOpen(false);
     setManagingHoldingId(null);
+    setManagingJobId(null);
+    setIsAddJobModalOpen(false);
     setIsAddModalOpen(true);
     void loadCatalog();
   };
 
-  // Merge server catalog with client quotesCache so live fetched quotes always win
+  const handleOpenAddJob = () => {
+    setIsDrawerOpen(false);
+    setManagingHoldingId(null);
+    setManagingJobId(null);
+    setIsAddModalOpen(false);
+    setIsAddJobModalOpen(true);
+  };
+
   const mergedCatalogQuotes = useMemo<DailyQuoteDTO[]>(() => {
     const bySymbol = new Map<string, DailyQuoteDTO>();
     for (const item of catalogQuotes) {
@@ -318,8 +365,7 @@ export default function HomePage() {
     }
     const { state: next, holding } = addHolding(sanitizedInput);
     setState(next);
-    setSelectedHoldingId(holding.id);
-    // If ticker came from live search (not cached yet), fetch its real price & yield immediately
+    setSelectedEntity({ kind: 'holding', id: holding.id });
     if (!selectedQuote) {
       const normalized = normalizeTicker(holding.ticker, holding.market);
       if (normalized) {
@@ -337,11 +383,10 @@ export default function HomePage() {
       sharesPerLot: patch.sharesPerLot,
       position3D: patch.position3D,
     };
-    const next = updateHolding(id, sanitizedPatch);
-    setState(next);
+    setState(updateHolding(id, sanitizedPatch));
   };
 
-  const handleUpdatePosition = useCallback(
+  const handleUpdateHoldingPosition = useCallback(
     (id: string, position: Position3D | null) => {
       setState(updateHoldingPosition(id, position));
     },
@@ -351,11 +396,39 @@ export default function HomePage() {
   const handleDeleteHolding = (id: string) => {
     const next = deleteHolding(id);
     setState(next);
-    if (selectedHoldingId === id) {
-      setSelectedHoldingId(null);
+    if (selectedEntity?.kind === 'holding' && selectedEntity.id === id) {
+      setSelectedEntity(null);
     }
     if (managingHoldingId === id) {
       setManagingHoldingId(null);
+    }
+  };
+
+  const handleAddJob = (input: NewJobInput) => {
+    const { state: next, job } = addJob(input);
+    setState(next);
+    setSelectedEntity({ kind: 'job', id: job.id });
+  };
+
+  const handleUpdateJob = (id: string, patch: UpdateJobInput) => {
+    setState(updateJob(id, patch));
+  };
+
+  const handleUpdateJobPosition = useCallback(
+    (id: string, position: Position3D | null) => {
+      setState(updateJobPosition(id, position));
+    },
+    []
+  );
+
+  const handleDeleteJob = (id: string) => {
+    const next = deleteJob(id);
+    setState(next);
+    if (selectedEntity?.kind === 'job' && selectedEntity.id === id) {
+      setSelectedEntity(null);
+    }
+    if (managingJobId === id) {
+      setManagingJobId(null);
     }
   };
 
@@ -369,14 +442,21 @@ export default function HomePage() {
     }
     setResetCounter((prev) => prev + 1);
     setState(next);
-    setSelectedHoldingId(null);
+    setSelectedEntity(null);
     setManagingHoldingId(null);
+    setManagingJobId(null);
   };
 
   const selectedProgress = useMemo(
-    () => (selectedMetric ? getLevelProgress(selectedMetric.equityIDR) : null),
-    [selectedMetric]
+    () =>
+      selectedHoldingMetric
+        ? getLevelProgress(selectedHoldingMetric.equityIDR)
+        : null,
+    [selectedHoldingMetric]
   );
+
+  const isFloorEmpty =
+    portfolio.machineCount === 0 && portfolio.jobCount === 0;
 
   return (
     <main
@@ -393,24 +473,28 @@ export default function HomePage() {
         syncError={syncError}
         resetCounter={resetCounter}
         onToggleTheme={handleToggleTheme}
+        onChangeSalaryBasis={handleChangeSalaryBasis}
         onSyncQuotes={handleManualSync}
         onOpenAdd={handleOpenAdd}
+        onOpenAddJob={handleOpenAddJob}
         onOpenHoldings={() => setIsDrawerOpen(true)}
       />
 
-      {/* Fullscreen 3D Minting Factory */}
+      {/* Fullscreen 3D Minting & Mining Floor */}
       <div className="h-full w-full">
         <FactoryScene
           holdingsMetrics={portfolio.holdings}
-          selectedHoldingId={selectedHoldingId}
+          jobsMetrics={portfolio.jobs}
+          selectedEntity={selectedEntity}
           theme={theme}
-          onSelectHolding={setSelectedHoldingId}
-          onUpdatePosition={handleUpdatePosition}
+          onSelectEntity={setSelectedEntity}
+          onUpdateHoldingPosition={handleUpdateHoldingPosition}
+          onUpdateJobPosition={handleUpdateJobPosition}
         />
       </div>
 
       {/* Empty Factory Floor Onboarding Card */}
-      {hydrated && portfolio.machineCount === 0 && !isDrawerOpen && (
+      {hydrated && isFloorEmpty && !isDrawerOpen && (
         <div className="pointer-events-none fixed inset-x-0 bottom-8 z-20 flex justify-center px-4">
           <div
             className={`pointer-events-auto max-w-md rounded-2xl border p-5 text-center shadow-2xl backdrop-blur-md ${
@@ -420,27 +504,34 @@ export default function HomePage() {
             }`}
           >
             <h2 className="text-sm font-semibold">
-              Your Minting Floor Is Empty
+              Your 3D Floor Is Empty
             </h2>
             <p className={`mt-1 text-xs ${isLight ? 'text-slate-600' : 'text-zinc-400'}`}>
-              Search and add any IDX, US, or Global stock holding to spawn your
-              first 3D dividend machine.
+              Add a stock holding to spawn a 3D dividend machine, or add your
+              monthly salary range to spawn a 3D rock-mining worker.
             </p>
-            <div className="mt-3.5 flex justify-center">
+            <div className="mt-3.5 flex flex-wrap justify-center gap-2">
               <button
                 type="button"
                 onClick={handleOpenAdd}
                 className="rounded-lg bg-emerald-500 px-4 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400"
               >
-                + Add First Holding
+                + Add Stock Machine
+              </button>
+              <button
+                type="button"
+                onClick={handleOpenAddJob}
+                className="rounded-lg bg-amber-500 px-4 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-amber-400"
+              >
+                + Add Job Miner
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Selected Machine Inspector Card (Click-to-Inspect) */}
-      {selectedMetric && selectedProgress && (
+      {/* Selected Machine Inspector Card */}
+      {selectedHoldingMetric && selectedProgress && (
         <section
           aria-label="Selected machine inspector"
           className="pointer-events-none fixed inset-x-0 bottom-4 z-20 flex justify-center px-3 sm:px-4"
@@ -459,21 +550,21 @@ export default function HomePage() {
                     isLight ? 'text-slate-900' : 'text-zinc-50'
                   }`}
                 >
-                  {selectedMetric.holding.ticker}
+                  {selectedHoldingMetric.holding.ticker}
                 </span>
                 <span
                   className="rounded-full border px-2 py-0.5 text-[11px] font-medium"
                   style={{
-                    borderColor: `${selectedMetric.tier.accent}77`,
+                    borderColor: `${selectedHoldingMetric.tier.accent}77`,
                     backgroundColor: isLight
-                      ? `${selectedMetric.tier.color}1A`
-                      : `${selectedMetric.tier.color}30`,
+                      ? `${selectedHoldingMetric.tier.color}1A`
+                      : `${selectedHoldingMetric.tier.color}30`,
                     color: isLight
-                      ? selectedMetric.tier.color
-                      : selectedMetric.tier.accent,
+                      ? selectedHoldingMetric.tier.color
+                      : selectedHoldingMetric.tier.accent,
                   }}
                 >
-                  Lv.{selectedMetric.tier.level} {selectedMetric.tier.name}
+                  Lv.{selectedHoldingMetric.tier.level} {selectedHoldingMetric.tier.name}
                 </span>
                 <span
                   className={`rounded px-1.5 py-0.5 font-mono text-[10px] uppercase ${
@@ -482,7 +573,7 @@ export default function HomePage() {
                       : 'bg-zinc-800 text-zinc-300'
                   }`}
                 >
-                  {selectedMetric.priceSource}
+                  {selectedHoldingMetric.priceSource}
                 </span>
               </div>
 
@@ -491,7 +582,8 @@ export default function HomePage() {
                   type="button"
                   onClick={() => {
                     setIsDrawerOpen(false);
-                    setManagingHoldingId(selectedMetric.holding.id);
+                    setManagingJobId(null);
+                    setManagingHoldingId(selectedHoldingMetric.holding.id);
                   }}
                   className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${
                     isLight
@@ -503,7 +595,7 @@ export default function HomePage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setSelectedHoldingId(null)}
+                  onClick={() => setSelectedEntity(null)}
                   className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${
                     isLight
                       ? 'border-emerald-600/30 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
@@ -529,7 +621,7 @@ export default function HomePage() {
                     isLight ? 'text-slate-900' : 'text-zinc-100'
                   }`}
                 >
-                  {formatIDR(selectedMetric.equityIDR, { compact: true })}
+                  {formatIDR(selectedHoldingMetric.equityIDR, { compact: true })}
                 </span>
               </div>
               <div>
@@ -538,14 +630,14 @@ export default function HomePage() {
                     isLight ? 'text-slate-500' : 'text-zinc-400'
                   }`}
                 >
-                  Annual Yield ({selectedMetric.effectiveYieldPct.toFixed(2)}%)
+                  Annual Yield ({selectedHoldingMetric.effectiveYieldPct.toFixed(2)}%)
                 </span>
                 <span
                   className={`font-semibold ${
                     isLight ? 'text-emerald-700' : 'text-emerald-300'
                   }`}
                 >
-                  {formatIDR(selectedMetric.annualDividendIDR, { compact: true })}/yr
+                  {formatIDR(selectedHoldingMetric.annualDividendIDR, { compact: true })}/yr
                 </span>
               </div>
               <div>
@@ -561,15 +653,14 @@ export default function HomePage() {
                     isLight ? 'text-emerald-700' : 'text-emerald-200'
                   }`}
                 >
-                  +{formatIDR(selectedMetric.perSecondIDR, {
-                    decimals: selectedMetric.perSecondIDR < 0.01 ? 4 : 2,
+                  +{formatIDR(selectedHoldingMetric.perSecondIDR, {
+                    decimals: selectedHoldingMetric.perSecondIDR < 0.01 ? 4 : 2,
                   })}
                   /s
                 </span>
               </div>
             </div>
 
-            {/* Tier Upgrade Progress Bar */}
             <div className="mt-2.5">
               <div
                 className={`flex items-center justify-between text-[10px] ${
@@ -577,8 +668,8 @@ export default function HomePage() {
                 }`}
               >
                 <span>
-                  {selectedMetric.shares.toLocaleString('id-ID')} shares @{' '}
-                  {formatIDR(selectedMetric.effectivePriceIDR)}
+                  {selectedHoldingMetric.shares.toLocaleString('id-ID')} shares @{' '}
+                  {formatIDR(selectedHoldingMetric.effectivePriceIDR)}
                 </span>
                 <span>
                   {selectedProgress.next
@@ -599,7 +690,7 @@ export default function HomePage() {
                   className="h-full rounded-full transition-all duration-300"
                   style={{
                     width: `${selectedProgress.progressPct.toFixed(1)}%`,
-                    backgroundColor: selectedMetric.tier.accent,
+                    backgroundColor: selectedHoldingMetric.tier.accent,
                   }}
                 />
               </div>
@@ -608,16 +699,163 @@ export default function HomePage() {
         </section>
       )}
 
-      {/* Dedicated Per-Machine Manage Modal (strictly isolated by holding.id) */}
-      {managedMetric && (
+      {/* Selected Rock Miner Inspector Card */}
+      {selectedJobMetric && (
+        <section
+          aria-label="Selected job miner inspector"
+          className="pointer-events-none fixed inset-x-0 bottom-4 z-20 flex justify-center px-3 sm:px-4"
+        >
+          <div
+            className={`pointer-events-auto w-full max-w-lg rounded-2xl border px-4 py-3 shadow-2xl backdrop-blur-md ${
+              isLight
+                ? 'border-slate-200/90 bg-white/90 text-slate-900'
+                : 'border-zinc-800/90 bg-zinc-950/90 text-zinc-100'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span
+                  className={`text-sm font-bold ${
+                    isLight ? 'text-slate-900' : 'text-zinc-50'
+                  }`}
+                >
+                  {selectedJobMetric.job.title}
+                </span>
+                <span
+                  className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold uppercase ${
+                    isLight
+                      ? 'border-amber-500/40 bg-amber-100 text-amber-800'
+                      : 'border-amber-500/40 bg-amber-500/20 text-amber-200'
+                  }`}
+                >
+                  3D Miner · {selectedJobMetric.basis.toUpperCase()}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsDrawerOpen(false);
+                    setManagingHoldingId(null);
+                    setManagingJobId(selectedJobMetric.job.id);
+                  }}
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${
+                    isLight
+                      ? 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200'
+                      : 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-zinc-500'
+                  }`}
+                >
+                  Manage
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedEntity(null)}
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${
+                    isLight
+                      ? 'border-amber-600/30 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                      : 'border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                  }`}
+                >
+                  Overview Camera
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-2 grid grid-cols-3 gap-2 font-mono text-xs tabular-nums">
+              <div>
+                <span
+                  className={`block font-sans text-[10px] ${
+                    isLight ? 'text-slate-500' : 'text-zinc-400'
+                  }`}
+                >
+                  Monthly ({selectedJobMetric.basis.toUpperCase()})
+                </span>
+                <span
+                  className={`font-semibold ${
+                    isLight ? 'text-slate-900' : 'text-zinc-100'
+                  }`}
+                >
+                  {formatIDR(selectedJobMetric.monthlySalaryIDR, { compact: true })}
+                </span>
+              </div>
+              <div>
+                <span
+                  className={`block font-sans text-[10px] ${
+                    isLight ? 'text-slate-500' : 'text-zinc-400'
+                  }`}
+                >
+                  Annual Salary
+                </span>
+                <span
+                  className={`font-semibold ${
+                    isLight ? 'text-amber-700' : 'text-amber-300'
+                  }`}
+                >
+                  {formatIDR(selectedJobMetric.annualSalaryIDR, { compact: true })}/yr
+                </span>
+              </div>
+              <div>
+                <span
+                  className={`block font-sans text-[10px] ${
+                    isLight ? 'text-slate-500' : 'text-zinc-400'
+                  }`}
+                >
+                  Mining Drip
+                </span>
+                <span
+                  className={`font-semibold ${
+                    isLight ? 'text-amber-700' : 'text-amber-200'
+                  }`}
+                >
+                  +{formatIDR(selectedJobMetric.perSecondIDR, {
+                    decimals: selectedJobMetric.perSecondIDR < 0.01 ? 4 : 2,
+                  })}
+                  /s
+                </span>
+              </div>
+            </div>
+
+            <div
+              className={`mt-2 flex items-center justify-between text-[11px] ${
+                isLight ? 'text-slate-500' : 'text-zinc-400'
+              }`}
+            >
+              <span className="font-mono tabular-nums">
+                Range: {formatIDR(selectedJobMetric.job.minSalaryIDR, { compact: true })} –{' '}
+                {formatIDR(selectedJobMetric.job.maxSalaryIDR, { compact: true })}/mo
+              </span>
+              <span>Drag miner across 3D floor to reposition</span>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Dedicated Per-Machine Manage Modal (strictly isolated by holding.id, Real Mode Only) */}
+      {managedHoldingMetric && (
         <MachineManageModal
-          key={managedMetric.holding.id}
-          metric={managedMetric}
+          key={managedHoldingMetric.holding.id}
+          metric={managedHoldingMetric}
           theme={theme}
           onClose={() => setManagingHoldingId(null)}
           onUpdateHolding={handleUpdateHolding}
-          onResetPosition={(id) => handleUpdatePosition(id, null)}
+          onResetPosition={(id) => handleUpdateHoldingPosition(id, null)}
           onDeleteHolding={handleDeleteHolding}
+        />
+      )}
+
+      {/* Dedicated Per-Job Miner Manage Modal (strictly isolated by job.id) */}
+      {managedJobMetric && (
+        <JobManageModal
+          key={managedJobMetric.job.id}
+          metric={managedJobMetric}
+          salaryBasis={state.salaryBasis}
+          theme={theme}
+          onClose={() => setManagingJobId(null)}
+          onChangeSalaryBasis={handleChangeSalaryBasis}
+          onUpdateJob={handleUpdateJob}
+          onResetPosition={(id) => handleUpdateJobPosition(id, null)}
+          onDeleteJob={handleDeleteJob}
         />
       )}
 
@@ -632,23 +870,41 @@ export default function HomePage() {
         onDeleteCatalogQuote={handleDeleteCatalogQuote}
       />
 
-      {/* Slide-over Holdings Management Drawer (list only) */}
+      {/* Dedicated Add Job Modal (spawns procedural 3D Rock Miner) */}
+      <AddJobModal
+        isOpen={isAddJobModalOpen}
+        onClose={() => setIsAddJobModalOpen(false)}
+        salaryBasis={state.salaryBasis}
+        theme={theme}
+        onAddJob={handleAddJob}
+      />
+
+      {/* Slide-over Floor Roster Drawer (Stock Machines + Job Miners) */}
       <HoldingsDrawer
         isOpen={isDrawerOpen}
         onClose={() => setIsDrawerOpen(false)}
         holdingsMetrics={portfolio.holdings}
-        selectedHoldingId={selectedHoldingId}
+        jobsMetrics={portfolio.jobs}
+        selectedEntity={selectedEntity}
         theme={theme}
-        onSelectHolding={(id) => {
-          setSelectedHoldingId(id);
+        onSelectEntity={(entity) => {
+          setSelectedEntity(entity);
           setIsDrawerOpen(false);
         }}
         onManageHolding={(id) => {
-          setSelectedHoldingId(id);
+          setSelectedEntity({ kind: 'holding', id });
+          setManagingJobId(null);
           setManagingHoldingId(id);
         }}
         onDeleteHolding={handleDeleteHolding}
+        onManageJob={(id) => {
+          setSelectedEntity({ kind: 'job', id });
+          setManagingHoldingId(null);
+          setManagingJobId(id);
+        }}
+        onDeleteJob={handleDeleteJob}
         onOpenAdd={handleOpenAdd}
+        onOpenAddJob={handleOpenAddJob}
         onResetAll={handleResetAll}
       />
     </main>

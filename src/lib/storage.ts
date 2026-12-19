@@ -3,10 +3,12 @@ import {
   FLOOR_BOUNDS_HALF_EXTENT,
   type DailyQuoteDTO,
   type Holding,
+  type Job,
   type LocalStorageState,
   type Market,
   type Position3D,
   type QuoteSource,
+  type SalaryBasis,
   type ThemeMode,
 } from './types';
 import { normalizeTicker } from './yield-math';
@@ -39,8 +41,23 @@ export interface UpdateHoldingInput {
   position3D?: Position3D | null;
 }
 
+export interface NewJobInput {
+  title: string;
+  minSalaryIDR: number;
+  maxSalaryIDR: number;
+  position3D?: Position3D;
+}
+
+export interface UpdateJobInput {
+  title?: string;
+  minSalaryIDR?: number;
+  maxSalaryIDR?: number;
+  position3D?: Position3D | null;
+}
+
 const VALID_MARKETS = new Set<Market>(['IDX', 'US', 'GLOBAL']);
 const VALID_SOURCES = new Set<QuoteSource>(['live', 'cache', 'fallback']);
+const VALID_SALARY_BASES = new Set<SalaryBasis>(['min', 'mid', 'max']);
 
 function getDefaultStorage(): StorageLike | null {
   if (typeof window === 'undefined') {
@@ -63,6 +80,8 @@ function generateId(): string {
 export function createEmptyState(): LocalStorageState {
   return {
     holdings: [],
+    jobs: [],
+    salaryBasis: 'mid',
     quotesCache: {},
     lastSyncedAt: null,
     theme: 'dark',
@@ -173,6 +192,55 @@ function sanitizeHolding(raw: unknown): Holding | null {
   return holding;
 }
 
+function sanitizeJob(raw: unknown): Job | null {
+  if (!isRecord(raw)) {
+    return null;
+  }
+  if (typeof raw.title !== 'string' || !raw.title.trim()) {
+    return null;
+  }
+  const title = raw.title.trim().slice(0, 80);
+
+  const rawMin =
+    typeof raw.minSalaryIDR === 'number' &&
+    Number.isFinite(raw.minSalaryIDR) &&
+    raw.minSalaryIDR >= 0
+      ? raw.minSalaryIDR
+      : null;
+  const rawMax =
+    typeof raw.maxSalaryIDR === 'number' &&
+    Number.isFinite(raw.maxSalaryIDR) &&
+    raw.maxSalaryIDR >= 0
+      ? raw.maxSalaryIDR
+      : null;
+
+  if (rawMin === null || rawMax === null) {
+    return null;
+  }
+
+  const minSalaryIDR = Math.min(rawMin, rawMax);
+  const maxSalaryIDR = Math.max(rawMin, rawMax);
+  const id =
+    typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : generateId();
+  const createdAt =
+    typeof raw.createdAt === 'string' && raw.createdAt.trim()
+      ? raw.createdAt
+      : new Date().toISOString();
+  const position3D = sanitizePosition3D(raw.position3D);
+
+  const job: Job = {
+    id,
+    title,
+    minSalaryIDR,
+    maxSalaryIDR,
+    createdAt,
+  };
+  if (position3D !== undefined) {
+    job.position3D = position3D;
+  }
+  return job;
+}
+
 function sanitizeQuote(raw: unknown): DailyQuoteDTO | null {
   if (!isRecord(raw)) {
     return null;
@@ -243,6 +311,22 @@ export function loadState(storage?: StorageLike): LocalStorageState {
       }
     }
 
+    const jobs: Job[] = [];
+    if (Array.isArray(parsed.jobs)) {
+      for (const item of parsed.jobs) {
+        const sanitized = sanitizeJob(item);
+        if (sanitized) {
+          jobs.push(sanitized);
+        }
+      }
+    }
+
+    const salaryBasis: SalaryBasis =
+      typeof parsed.salaryBasis === 'string' &&
+      VALID_SALARY_BASES.has(parsed.salaryBasis as SalaryBasis)
+        ? (parsed.salaryBasis as SalaryBasis)
+        : 'mid';
+
     const quotesCache: Record<string, DailyQuoteDTO> = {};
     if (isRecord(parsed.quotesCache)) {
       for (const [key, value] of Object.entries(parsed.quotesCache)) {
@@ -259,6 +343,8 @@ export function loadState(storage?: StorageLike): LocalStorageState {
 
     return {
       holdings,
+      jobs,
+      salaryBasis,
       quotesCache,
       lastSyncedAt,
       theme,
@@ -445,6 +531,140 @@ export function setThemePreference(
   const nextState: LocalStorageState = {
     ...current,
     theme,
+  };
+  saveState(nextState, storage);
+  return nextState;
+}
+
+export function setSalaryBasisPreference(
+  salaryBasis: SalaryBasis,
+  storage?: StorageLike
+): LocalStorageState {
+  const current = loadState(storage);
+  const nextBasis: SalaryBasis = VALID_SALARY_BASES.has(salaryBasis)
+    ? salaryBasis
+    : 'mid';
+  const nextState: LocalStorageState = {
+    ...current,
+    salaryBasis: nextBasis,
+  };
+  saveState(nextState, storage);
+  return nextState;
+}
+
+export function addJob(
+  input: NewJobInput,
+  storage?: StorageLike
+): { state: LocalStorageState; job: Job } {
+  const current = loadState(storage);
+  const title = input.title.trim().slice(0, 80);
+  if (!title) {
+    throw new Error('Job title is required');
+  }
+
+  const rawMin =
+    Number.isFinite(input.minSalaryIDR) && input.minSalaryIDR >= 0
+      ? input.minSalaryIDR
+      : 0;
+  const rawMax =
+    Number.isFinite(input.maxSalaryIDR) && input.maxSalaryIDR >= 0
+      ? input.maxSalaryIDR
+      : rawMin;
+
+  const job: Job = {
+    id: generateId(),
+    title,
+    minSalaryIDR: Math.min(rawMin, rawMax),
+    maxSalaryIDR: Math.max(rawMin, rawMax),
+    createdAt: new Date().toISOString(),
+  };
+
+  const position3D = sanitizePosition3D(input.position3D);
+  if (position3D !== undefined) {
+    job.position3D = position3D;
+  }
+
+  const nextState: LocalStorageState = {
+    ...current,
+    jobs: [...current.jobs, job],
+  };
+  saveState(nextState, storage);
+  return { state: nextState, job };
+}
+
+export function updateJob(
+  id: string,
+  patch: UpdateJobInput,
+  storage?: StorageLike
+): LocalStorageState {
+  const current = loadState(storage);
+  const nextJobs = current.jobs.map((existing) => {
+    if (existing.id !== id) {
+      return existing;
+    }
+
+    const title =
+      patch.title !== undefined
+        ? patch.title.trim().slice(0, 80) || existing.title
+        : existing.title;
+
+    const rawMin =
+      patch.minSalaryIDR !== undefined &&
+      Number.isFinite(patch.minSalaryIDR) &&
+      patch.minSalaryIDR >= 0
+        ? patch.minSalaryIDR
+        : existing.minSalaryIDR;
+
+    const rawMax =
+      patch.maxSalaryIDR !== undefined &&
+      Number.isFinite(patch.maxSalaryIDR) &&
+      patch.maxSalaryIDR >= 0
+        ? patch.maxSalaryIDR
+        : existing.maxSalaryIDR;
+
+    const updated: Job = {
+      ...existing,
+      title,
+      minSalaryIDR: Math.min(rawMin, rawMax),
+      maxSalaryIDR: Math.max(rawMin, rawMax),
+    };
+
+    if (patch.position3D === null) {
+      delete updated.position3D;
+    } else if (patch.position3D !== undefined) {
+      const sanitizedPos = sanitizePosition3D(patch.position3D);
+      if (sanitizedPos !== undefined) {
+        updated.position3D = sanitizedPos;
+      }
+    }
+
+    return updated;
+  });
+
+  const nextState: LocalStorageState = {
+    ...current,
+    jobs: nextJobs,
+  };
+  saveState(nextState, storage);
+  return nextState;
+}
+
+export function updateJobPosition(
+  id: string,
+  position3D: Position3D | null,
+  storage?: StorageLike
+): LocalStorageState {
+  return updateJob(id, { position3D }, storage);
+}
+
+export function deleteJob(
+  id: string,
+  storage?: StorageLike
+): LocalStorageState {
+  const current = loadState(storage);
+  const nextState: LocalStorageState = {
+    ...current,
+    jobs: current.jobs.filter((item) => item.id !== id),
   };
   saveState(nextState, storage);
   return nextState;
