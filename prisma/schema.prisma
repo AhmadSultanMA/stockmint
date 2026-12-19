@@ -1,0 +1,33 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum QuoteSource {
+  live
+  cache
+  fallback
+}
+
+/// Shared once-daily stock quote cache.
+/// User holdings, manual overrides, and live IDR/s counters stay in browser localStorage.
+model DailyQuote {
+  id               String      @id @default(cuid())
+  symbol           String      @unique
+  priceNative      Float
+  currency         String
+  priceIDR         Float
+  dividendYieldPct Float       @default(0)
+  fxRateToIDR      Float       @default(1)
+  source           QuoteSource @default(live)
+  fetchedAt        DateTime    @default(now())
+  nextRefreshAt    DateTime
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  @@index([nextRefreshAt])
+}
