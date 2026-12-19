@@ -46,20 +46,22 @@ function getAccumulatorDecimals(perSecondIDR: number): number {
 }
 
 const MINTED_STORAGE_KEY = 'stockmint3d:minted:v1';
+const MAX_OFFLINE_SECONDS = 7 * 24 * 60 * 60; // 7-day offline catch-up cap
 
 interface SavedMintedState {
   amount: number;
   updatedAtMs: number;
+  hasSavedRecord: boolean;
 }
 
 function readSavedMintedState(): SavedMintedState {
   if (typeof window === 'undefined') {
-    return { amount: 0, updatedAtMs: Date.now() };
+    return { amount: 0, updatedAtMs: Date.now(), hasSavedRecord: false };
   }
   try {
     const raw = window.localStorage.getItem(MINTED_STORAGE_KEY);
     if (!raw) {
-      return { amount: 0, updatedAtMs: Date.now() };
+      return { amount: 0, updatedAtMs: Date.now(), hasSavedRecord: false };
     }
     const parsed = JSON.parse(raw) as Partial<SavedMintedState>;
     const amount =
@@ -70,9 +72,9 @@ function readSavedMintedState(): SavedMintedState {
       typeof parsed.updatedAtMs === 'number' && Number.isFinite(parsed.updatedAtMs)
         ? parsed.updatedAtMs
         : Date.now();
-    return { amount, updatedAtMs };
+    return { amount, updatedAtMs, hasSavedRecord: true };
   } catch {
-    return { amount: 0, updatedAtMs: Date.now() };
+    return { amount: 0, updatedAtMs: Date.now(), hasSavedRecord: false };
   }
 }
 
@@ -102,6 +104,7 @@ export function HudBar({
   onOpenHoldings,
 }: HudBarProps) {
   const [accumulatedIDR, setAccumulatedIDR] = useState(0);
+  const [offlineNote, setOfflineNote] = useState<string | null>(null);
   const accRef = useRef(0);
   const rateRef = useRef(portfolio.totalPerSecondIDR);
 
@@ -109,22 +112,26 @@ export function HudBar({
     rateRef.current = portfolio.totalPerSecondIDR;
   }, [portfolio.totalPerSecondIDR]);
 
-  // Smooth client-side float accumulator persisted in localStorage with zero API polling.
+  // Smooth client-side float accumulator persisted in localStorage with 7-day offline catch-up cap.
   useEffect(() => {
     const saved = readSavedMintedState();
-    const initialRate = rateRef.current;
-    const offlineSec = Math.max(0, (Date.now() - saved.updatedAtMs) / 1000);
-    accRef.current =
-      saved.amount +
-      (Number.isFinite(initialRate) && initialRate > 0 ? offlineSec * initialRate : 0);
+    const rawOfflineSec = saved.hasSavedRecord
+      ? Math.max(0, (Date.now() - saved.updatedAtMs) / 1000)
+      : 0;
+    const cappedOfflineSec = Math.min(MAX_OFFLINE_SECONDS, rawOfflineSec);
+    accRef.current = saved.amount;
 
     let rafId = 0;
     let lastFrameMs = performance.now();
     let lastCommitMs = lastFrameMs;
     let lastSaveMs = lastFrameMs;
-    let hydratedOfflineCredit = false;
+    let appliedOfflineCredit = !saved.hasSavedRecord || cappedOfflineSec < 2;
 
     const persistNow = () => {
+      // Avoid stamping updatedAtMs before offline credit has been applied on hydration
+      if (!appliedOfflineCredit && rateRef.current <= 0) {
+        return;
+      }
       writeSavedMintedState(accRef.current, Date.now());
     };
 
@@ -133,13 +140,24 @@ export function HudBar({
       lastFrameMs = nowMs;
 
       const rate = rateRef.current;
-      // Apply offline elapsed time once portfolio rate finishes hydrating (>0)
-      if (!hydratedOfflineCredit && Number.isFinite(rate) && rate > 0) {
-        hydratedOfflineCredit = true;
-        if (saved.amount === 0 && offlineSec > 0) {
-          accRef.current = Math.max(accRef.current, 0);
-        } else if (accRef.current === saved.amount && offlineSec > 0) {
-          accRef.current += offlineSec * rate;
+      // Apply capped (<= 7d) background earnings once portfolio rate finishes hydrating
+      if (!appliedOfflineCredit && Number.isFinite(rate) && rate > 0) {
+        appliedOfflineCredit = true;
+        const offlineEarned = cappedOfflineSec * rate;
+        accRef.current += offlineEarned;
+        setAccumulatedIDR(accRef.current);
+        writeSavedMintedState(accRef.current, Date.now());
+
+        if (cappedOfflineSec >= 60 && offlineEarned > 0) {
+          const hitCap = rawOfflineSec >= MAX_OFFLINE_SECONDS;
+          const label = hitCap
+            ? '7d cap'
+            : cappedOfflineSec >= 86400
+              ? `${(cappedOfflineSec / 86400).toFixed(1)}d away`
+              : cappedOfflineSec >= 3600
+                ? `${(cappedOfflineSec / 3600).toFixed(1)}h away`
+                : `${Math.round(cappedOfflineSec / 60)}m away`;
+          setOfflineNote(`+${formatIDR(offlineEarned, { compact: true })} (${label})`);
         }
       }
 
@@ -411,6 +429,7 @@ export function HudBar({
                   onClick={() => {
                     accRef.current = 0;
                     setAccumulatedIDR(0);
+                    setOfflineNote(null);
                     writeSavedMintedState(0, Date.now());
                   }}
                   className={`text-[10px] font-normal normal-case underline-offset-2 hover:underline ${
@@ -439,6 +458,15 @@ export function HudBar({
                 {formatIDR(portfolio.totalPerSecondIDR, { decimals: rateDecimals })}/s
               </span>
             </div>
+            {offlineNote && (
+              <p
+                className={`mt-0.5 text-[10px] font-medium ${
+                  isLight ? 'text-emerald-700/85' : 'text-emerald-300/85'
+                }`}
+              >
+                Earned while away: {offlineNote}
+              </p>
+            )}
           </div>
         </div>
 
