@@ -11,6 +11,7 @@ import {
   type Market,
   type PortfolioMetrics,
   type QuoteSource,
+  type SalaryBasis,
 } from './types';
 
 function toNonNegativeFinite(value: number | undefined | null): number | null {
@@ -52,25 +53,87 @@ export function resolveShares(
   return lots * sharesPerLot;
 }
 
+/**
+ * Computes weighted average buy price (IDR per share) when adding shares:
+ * `(oldShares * oldAvg + addedShares * addPrice) / (oldShares + addedShares)`
+ */
+export function calculateWeightedAvgBuyPrice(
+  oldShares: number,
+  oldAvgBuyPriceIDR: number,
+  addedShares: number,
+  addBuyPriceIDR: number
+): number {
+  const safeOldShares = toNonNegativeFinite(oldShares) ?? 0;
+  const safeOldAvg = toNonNegativeFinite(oldAvgBuyPriceIDR) ?? 0;
+  const safeAddedShares = toNonNegativeFinite(addedShares) ?? 0;
+  const safeAddPrice = toNonNegativeFinite(addBuyPriceIDR) ?? 0;
+  const totalShares = safeOldShares + safeAddedShares;
+
+  if (totalShares <= 0) {
+    return 0;
+  }
+
+  const weighted =
+    (safeOldShares * safeOldAvg + safeAddedShares * safeAddPrice) / totalShares;
+  return Math.round(weighted * 10000) / 10000;
+}
+
 export interface CalculationOptions {
-  /**
-   * Real mode is the default (`false`): market price and dividend yield come
-   * strictly from the daily quote snapshot.
-   */
-  allowManualOverrides?: boolean;
   jobs?: readonly Job[];
+  salaryBasis?: SalaryBasis;
 }
 
 /**
- * Calculates monthly, annual, and per-second IDR drip for a job's fixed monthly salary.
+ * Resolves monthly salary from `[minSalaryIDR, maxSalaryIDR]` for the active view basis.
  */
-export function calculateJobMetrics(job: Job): JobMetrics {
-  const monthlySalaryIDR = toNonNegativeFinite(job.monthlySalaryIDR) ?? 0;
+export function resolveMonthlySalaryByBasis(
+  job: Pick<Job, 'minSalaryIDR' | 'maxSalaryIDR'>,
+  basis: SalaryBasis = 'mid'
+): {
+  minSalaryIDR: number;
+  maxSalaryIDR: number;
+  midSalaryIDR: number;
+  monthlySalaryIDR: number;
+} {
+  const rawMin = toNonNegativeFinite(job.minSalaryIDR) ?? 0;
+  const rawMax = toNonNegativeFinite(job.maxSalaryIDR) ?? rawMin;
+  const minSalaryIDR = Math.min(rawMin, rawMax);
+  const maxSalaryIDR = Math.max(rawMin, rawMax);
+  const midSalaryIDR = (minSalaryIDR + maxSalaryIDR) / 2;
+
+  const monthlySalaryIDR =
+    basis === 'min'
+      ? minSalaryIDR
+      : basis === 'max'
+        ? maxSalaryIDR
+        : midSalaryIDR;
+
+  return {
+    minSalaryIDR,
+    maxSalaryIDR,
+    midSalaryIDR,
+    monthlySalaryIDR,
+  };
+}
+
+/**
+ * Calculates monthly, annual, and per-second IDR drip for a job's salary range.
+ */
+export function calculateJobMetrics(
+  job: Job,
+  basis: SalaryBasis = 'mid'
+): JobMetrics {
+  const { minSalaryIDR, maxSalaryIDR, midSalaryIDR, monthlySalaryIDR } =
+    resolveMonthlySalaryByBasis(job, basis);
   const annualSalaryIDR = monthlySalaryIDR * MONTHS_PER_YEAR;
   const perSecondIDR = annualSalaryIDR / SECONDS_PER_YEAR;
 
   return {
     job,
+    basis,
+    minSalaryIDR,
+    maxSalaryIDR,
+    midSalaryIDR,
     monthlySalaryIDR,
     annualSalaryIDR,
     perSecondIDR,
@@ -78,41 +141,41 @@ export function calculateJobMetrics(job: Job): JobMetrics {
 }
 
 /**
- * Calculates equity, predicted annual dividend, per-second IDR rate,
- * and machine level tier for a single holding.
+ * Calculates equity, unrealized P&L, predicted annual dividend, per-second IDR rate,
+ * and machine level tier for a single holding (Real Mode Only — market price & yield
+ * come strictly from the daily quote snapshot).
  */
 export function calculateHoldingMetrics(
   holding: Holding,
-  quote: DailyQuoteDTO | null,
-  options?: CalculationOptions
+  quote: DailyQuoteDTO | null
 ): HoldingMetrics {
-  const allowManual = options?.allowManualOverrides ?? false;
   const shares = resolveShares(holding);
 
-  const manualPrice = allowManual
-    ? toNonNegativeFinite(holding.manualPriceIDR)
-    : null;
   const quotePrice = toNonNegativeFinite(quote?.priceIDR);
-  const isManualPrice = manualPrice !== null;
-  const effectivePriceIDR = manualPrice ?? quotePrice ?? 0;
+  const hasQuotePrice = quote !== null && quotePrice !== null;
+  const effectivePriceIDR = quotePrice ?? 0;
 
-  const manualYield = allowManual
-    ? toNonNegativeFinite(holding.manualYieldPct)
-    : null;
   const quoteYield = toNonNegativeFinite(quote?.dividendYieldPct);
-  const isManualYield = manualYield !== null;
-  const effectiveYieldPct = manualYield ?? quoteYield ?? 0;
+  const effectiveYieldPct = quoteYield ?? 0;
 
-  let priceSource: QuoteSource | 'manual' | 'missing';
-  if (isManualPrice) {
-    priceSource = 'manual';
-  } else if (quote && quotePrice !== null) {
-    priceSource = quote.source;
-  } else {
-    priceSource = 'missing';
-  }
+  const priceSource: QuoteSource | 'missing' = hasQuotePrice
+    ? quote.source
+    : 'missing';
+
+  const rawAvgBuy = toNonNegativeFinite(holding.avgBuyPriceIDR);
+  const hasAvgBuyPrice = rawAvgBuy !== null;
+  const avgBuyPriceIDR = rawAvgBuy ?? effectivePriceIDR;
+  const costBasisIDR = shares * avgBuyPriceIDR;
 
   const equityIDR = shares * effectivePriceIDR;
+  const unrealizedPnlIDR = hasQuotePrice
+    ? (effectivePriceIDR - avgBuyPriceIDR) * shares
+    : 0;
+  const unrealizedPnlPct =
+    hasQuotePrice && costBasisIDR > 0
+      ? (unrealizedPnlIDR / costBasisIDR) * 100
+      : 0;
+
   const annualDividendIDR = equityIDR * (effectiveYieldPct / 100);
   const perSecondIDR = annualDividendIDR / SECONDS_PER_YEAR;
   const tier = getLevelTier(equityIDR);
@@ -123,8 +186,11 @@ export function calculateHoldingMetrics(
     shares,
     effectivePriceIDR,
     effectiveYieldPct,
-    isManualPrice,
-    isManualYield,
+    avgBuyPriceIDR,
+    hasAvgBuyPrice,
+    costBasisIDR,
+    unrealizedPnlIDR,
+    unrealizedPnlPct,
     priceSource,
     equityIDR,
     annualDividendIDR,
@@ -141,19 +207,29 @@ export function calculatePortfolioMetrics(
   quotesBySymbol: Readonly<Record<string, DailyQuoteDTO | undefined>>,
   options?: CalculationOptions
 ): PortfolioMetrics {
+  const salaryBasis: SalaryBasis = options?.salaryBasis ?? 'mid';
   const holdingMetrics: HoldingMetrics[] = [];
   let totalEquityIDR = 0;
+  let totalCostBasisIDR = 0;
+  let pricedCostBasisIDR = 0;
+  let totalUnrealizedPnlIDR = 0;
   let totalAnnualDividendIDR = 0;
   let dividendPerSecondIDR = 0;
   let highestTier = BASE_LEVEL_TIER;
 
   for (const holding of holdings) {
     const normalized = normalizeTicker(holding.ticker, holding.market);
-    const quote = quotesBySymbol[holding.ticker] ?? quotesBySymbol[normalized] ?? null;
-    const metrics = calculateHoldingMetrics(holding, quote, options);
+    const quote =
+      quotesBySymbol[holding.ticker] ?? quotesBySymbol[normalized] ?? null;
+    const metrics = calculateHoldingMetrics(holding, quote);
 
     holdingMetrics.push(metrics);
     totalEquityIDR += metrics.equityIDR;
+    totalCostBasisIDR += metrics.costBasisIDR;
+    if (metrics.priceSource !== 'missing') {
+      pricedCostBasisIDR += metrics.costBasisIDR;
+      totalUnrealizedPnlIDR += metrics.unrealizedPnlIDR;
+    }
     totalAnnualDividendIDR += metrics.annualDividendIDR;
     dividendPerSecondIDR += metrics.perSecondIDR;
 
@@ -162,15 +238,24 @@ export function calculatePortfolioMetrics(
     }
   }
 
+  const totalUnrealizedPnlPct =
+    pricedCostBasisIDR > 0
+      ? (totalUnrealizedPnlIDR / pricedCostBasisIDR) * 100
+      : 0;
+
   const jobsInput = options?.jobs ?? [];
   const jobMetrics: JobMetrics[] = [];
+  let totalMinMonthlySalaryIDR = 0;
+  let totalMaxMonthlySalaryIDR = 0;
   let totalMonthlySalaryIDR = 0;
   let totalAnnualSalaryIDR = 0;
   let salaryPerSecondIDR = 0;
 
   for (const job of jobsInput) {
-    const jm = calculateJobMetrics(job);
+    const jm = calculateJobMetrics(job, salaryBasis);
     jobMetrics.push(jm);
+    totalMinMonthlySalaryIDR += jm.minSalaryIDR;
+    totalMaxMonthlySalaryIDR += jm.maxSalaryIDR;
     totalMonthlySalaryIDR += jm.monthlySalaryIDR;
     totalAnnualSalaryIDR += jm.annualSalaryIDR;
     salaryPerSecondIDR += jm.perSecondIDR;
@@ -182,9 +267,15 @@ export function calculatePortfolioMetrics(
   return {
     holdings: holdingMetrics,
     jobs: jobMetrics,
+    salaryBasis,
     totalEquityIDR,
+    totalCostBasisIDR,
+    totalUnrealizedPnlIDR,
+    totalUnrealizedPnlPct,
     totalAnnualDividendIDR,
     dividendPerSecondIDR,
+    totalMinMonthlySalaryIDR,
+    totalMaxMonthlySalaryIDR,
     totalMonthlySalaryIDR,
     totalAnnualSalaryIDR,
     salaryPerSecondIDR,
@@ -239,4 +330,31 @@ export function formatIDR(
   }).format(safe);
 
   return `Rp ${formatted}`;
+}
+
+/**
+ * Formats a signed IDR P&L value (`+Rp ...`, `-Rp ...`, `Rp 0`).
+ */
+export function formatSignedIDR(
+  amount: number,
+  options?: { decimals?: number; compact?: boolean }
+): string {
+  const safe = Number.isFinite(amount) ? amount : 0;
+  if (Math.abs(safe) < 0.005) {
+    return formatIDR(0, options);
+  }
+  const absFormatted = formatIDR(Math.abs(safe), options);
+  return safe > 0 ? `+${absFormatted}` : `-${absFormatted}`;
+}
+
+/**
+ * Formats a signed percentage (`+12.34%`, `-4.50%`, `0.00%`).
+ */
+export function formatSignedPct(pct: number, decimals = 2): string {
+  const safe = Number.isFinite(pct) ? pct : 0;
+  if (Math.abs(safe) < 0.005) {
+    return `${(0).toFixed(decimals)}%`;
+  }
+  const sign = safe > 0 ? '+' : '-';
+  return `${sign}${Math.abs(safe).toFixed(decimals)}%`;
 }

@@ -13,6 +13,7 @@ import { getLevelProgress } from '@/lib/levels';
 import {
   addHolding,
   addJob,
+  addSharesToHolding,
   createEmptyState,
   deleteHolding,
   deleteJob,
@@ -20,6 +21,7 @@ import {
   mergeQuotesCache,
   removeQuoteFromCache,
   resetStorage,
+  setSalaryBasisPreference,
   setThemePreference,
   updateHolding,
   updateHoldingPosition,
@@ -34,11 +36,14 @@ import type {
   DailyQuoteDTO,
   LocalStorageState,
   Position3D,
+  SalaryBasis,
   ThemeMode,
 } from '@/lib/types';
 import {
   calculatePortfolioMetrics,
   formatIDR,
+  formatSignedIDR,
+  formatSignedPct,
   normalizeTicker,
 } from '@/lib/yield-math';
 
@@ -57,7 +62,9 @@ const FactoryScene = dynamic(
 const CLIENT_TTL_MS = 24 * 60 * 60 * 1000;
 
 export default function HomePage() {
-  const [state, setState] = useState<LocalStorageState>(() => createEmptyState());
+  const [state, setState] = useState<LocalStorageState>(() =>
+    createEmptyState()
+  );
   const [hydrated, setHydrated] = useState(false);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -65,7 +72,9 @@ export default function HomePage() {
   const [catalogQuotes, setCatalogQuotes] = useState<DailyQuoteDTO[]>([]);
   const [isLoadingCatalog, setIsLoadingCatalog] = useState(false);
   const [selectedEntity, setSelectedEntity] = useState<SelectedEntity>(null);
-  const [managingHoldingId, setManagingHoldingId] = useState<string | null>(null);
+  const [managingHoldingId, setManagingHoldingId] = useState<string | null>(
+    null
+  );
   const [managingJobId, setManagingJobId] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -89,13 +98,15 @@ export default function HomePage() {
     return () => window.clearTimeout(timer);
   }, []);
 
+  const salaryBasis: SalaryBasis = state.salaryBasis ?? 'mid';
+
   const portfolio = useMemo(
     () =>
       calculatePortfolioMetrics(state.holdings, state.quotesCache, {
-        allowManualOverrides: false,
         jobs: state.jobs,
+        salaryBasis,
       }),
-    [state.holdings, state.quotesCache, state.jobs]
+    [state.holdings, state.quotesCache, state.jobs, salaryBasis]
   );
 
   const selectedHoldingMetric = useMemo(
@@ -132,51 +143,54 @@ export default function HomePage() {
     [portfolio.jobs, managingJobId]
   );
 
-  const syncQuotesForSymbols = useCallback(async (symbols: readonly string[]) => {
-    if (symbols.length === 0 || syncInFlightRef.current) {
-      return;
-    }
-
-    syncInFlightRef.current = true;
-    setIsSyncing(true);
-    setSyncError(null);
-
-    try {
-      const query = encodeURIComponent(symbols.join(','));
-      const res = await fetch(`/api/quotes?symbols=${query}`, {
-        method: 'GET',
-      });
-
-      if (!res.ok) {
-        throw new Error(`Quote sync returned HTTP ${res.status}`);
+  const syncQuotesForSymbols = useCallback(
+    async (symbols: readonly string[]) => {
+      if (symbols.length === 0 || syncInFlightRef.current) {
+        return;
       }
 
-      const payload = (await res.json()) as {
-        items?: DailyQuoteDTO[];
-        meta?: { respondedAt?: string };
-      };
+      syncInFlightRef.current = true;
+      setIsSyncing(true);
+      setSyncError(null);
 
-      if (Array.isArray(payload.items)) {
-        for (const item of payload.items) {
-          syncedSymbolsRef.current.add(item.symbol);
+      try {
+        const query = encodeURIComponent(symbols.join(','));
+        const res = await fetch(`/api/quotes?symbols=${query}`, {
+          method: 'GET',
+        });
+
+        if (!res.ok) {
+          throw new Error(`Quote sync returned HTTP ${res.status}`);
         }
-        const next = mergeQuotesCache(
-          payload.items,
-          payload.meta?.respondedAt ?? new Date().toISOString()
+
+        const payload = (await res.json()) as {
+          items?: DailyQuoteDTO[];
+          meta?: { respondedAt?: string };
+        };
+
+        if (Array.isArray(payload.items)) {
+          for (const item of payload.items) {
+            syncedSymbolsRef.current.add(item.symbol);
+          }
+          const next = mergeQuotesCache(
+            payload.items,
+            payload.meta?.respondedAt ?? new Date().toISOString()
+          );
+          setState(next);
+        }
+      } catch (err) {
+        setSyncError(
+          err instanceof Error
+            ? err.message
+            : 'Offline mode — using cached quotes.'
         );
-        setState(next);
+      } finally {
+        syncInFlightRef.current = false;
+        setIsSyncing(false);
       }
-    } catch (err) {
-      setSyncError(
-        err instanceof Error
-          ? err.message
-          : 'Offline mode — using cached quotes.'
-      );
-    } finally {
-      syncInFlightRef.current = false;
-      setIsSyncing(false);
-    }
-  }, []);
+    },
+    []
+  );
 
   // Once-daily client sync guard
   useEffect(() => {
@@ -223,7 +237,13 @@ export default function HomePage() {
       }, 0);
       return () => window.clearTimeout(timer);
     }
-  }, [hydrated, state.holdings, state.lastSyncedAt, state.quotesCache, syncQuotesForSymbols]);
+  }, [
+    hydrated,
+    state.holdings,
+    state.lastSyncedAt,
+    state.quotesCache,
+    syncQuotesForSymbols,
+  ]);
 
   const handleManualSync = () => {
     const allSymbols = Array.from(
@@ -250,6 +270,10 @@ export default function HomePage() {
 
   const handleToggleTheme = (nextTheme: ThemeMode) => {
     setState(setThemePreference(nextTheme));
+  };
+
+  const handleChangeSalaryBasis = (basis: SalaryBasis) => {
+    setState(setSalaryBasisPreference(basis));
   };
 
   const loadCatalog = useCallback(async () => {
@@ -294,7 +318,11 @@ export default function HomePage() {
     }
     for (const item of Object.values(state.quotesCache)) {
       const existing = bySymbol.get(item.symbol);
-      if (!existing || item.source === 'live' || existing.source === 'fallback') {
+      if (
+        !existing ||
+        item.source === 'live' ||
+        existing.source === 'fallback'
+      ) {
         bySymbol.set(item.symbol, item);
       }
     }
@@ -324,7 +352,9 @@ export default function HomePage() {
         if (!res.ok) {
           return {
             ok: false,
-            error: payload.error ?? `Failed to delete ${symbol} (HTTP ${res.status}).`,
+            error:
+              payload.error ??
+              `Failed to delete ${symbol} (HTTP ${res.status}).`,
           };
         }
 
@@ -351,10 +381,14 @@ export default function HomePage() {
       market: input.market,
       lots: input.lots,
       sharesPerLot: input.sharesPerLot,
+      avgBuyPriceIDR: input.avgBuyPriceIDR,
       position3D: input.position3D,
     };
     if (selectedQuote) {
-      mergeQuotesCache([selectedQuote], state.lastSyncedAt ?? new Date().toISOString());
+      mergeQuotesCache(
+        [selectedQuote],
+        state.lastSyncedAt ?? new Date().toISOString()
+      );
     }
     const { state: next, holding } = addHolding(sanitizedInput);
     setState(next);
@@ -374,9 +408,18 @@ export default function HomePage() {
       market: patch.market,
       lots: patch.lots,
       sharesPerLot: patch.sharesPerLot,
+      avgBuyPriceIDR: patch.avgBuyPriceIDR,
       position3D: patch.position3D,
     };
     setState(updateHolding(id, sanitizedPatch));
+  };
+
+  const handleAddSharesToHolding = (
+    id: string,
+    addedLots: number,
+    buyPriceIDR: number
+  ) => {
+    setState(addSharesToHolding(id, addedLots, buyPriceIDR));
   };
 
   const handleUpdateHoldingPosition = useCallback(
@@ -466,6 +509,7 @@ export default function HomePage() {
         syncError={syncError}
         resetCounter={resetCounter}
         onToggleTheme={handleToggleTheme}
+        onChangeSalaryBasis={handleChangeSalaryBasis}
         onSyncQuotes={handleManualSync}
         onOpenAdd={handleOpenAdd}
         onOpenAddJob={handleOpenAddJob}
@@ -495,10 +539,12 @@ export default function HomePage() {
                 : 'border-zinc-800 bg-zinc-950/90 text-zinc-100'
             }`}
           >
-            <h2 className="text-sm font-semibold">
-              Your 3D Floor Is Empty
-            </h2>
-            <p className={`mt-1 text-xs ${isLight ? 'text-slate-600' : 'text-zinc-400'}`}>
+            <h2 className="text-sm font-semibold">Your 3D Floor Is Empty</h2>
+            <p
+              className={`mt-1 text-xs ${
+                isLight ? 'text-slate-600' : 'text-zinc-400'
+              }`}
+            >
               Add a stock holding to spawn a 3D dividend machine, or add your
               monthly salary range to spawn a 3D rock-mining worker.
             </p>
@@ -529,7 +575,7 @@ export default function HomePage() {
           className="pointer-events-none fixed inset-x-0 bottom-4 z-20 flex justify-center px-3 sm:px-4"
         >
           <div
-            className={`pointer-events-auto w-full max-w-lg rounded-2xl border px-4 py-3 shadow-2xl backdrop-blur-md ${
+            className={`pointer-events-auto w-full max-w-xl rounded-2xl border px-4 py-3 shadow-2xl backdrop-blur-md ${
               isLight
                 ? 'border-slate-200/90 bg-white/90 text-slate-900'
                 : 'border-zinc-800/90 bg-zinc-950/90 text-zinc-100'
@@ -556,7 +602,8 @@ export default function HomePage() {
                       : selectedHoldingMetric.tier.accent,
                   }}
                 >
-                  Lv.{selectedHoldingMetric.tier.level} {selectedHoldingMetric.tier.name}
+                  Lv.{selectedHoldingMetric.tier.level}{' '}
+                  {selectedHoldingMetric.tier.name}
                 </span>
                 <span
                   className={`rounded px-1.5 py-0.5 font-mono text-[10px] uppercase ${
@@ -599,7 +646,7 @@ export default function HomePage() {
               </div>
             </div>
 
-            <div className="mt-2 grid grid-cols-3 gap-2 font-mono text-xs tabular-nums">
+            <div className="mt-2 grid grid-cols-2 gap-2 font-mono text-xs tabular-nums sm:grid-cols-4">
               <div>
                 <span
                   className={`block font-sans text-[10px] ${
@@ -622,14 +669,45 @@ export default function HomePage() {
                     isLight ? 'text-slate-500' : 'text-zinc-400'
                   }`}
                 >
-                  Annual Yield ({selectedHoldingMetric.effectiveYieldPct.toFixed(2)}%)
+                  P&amp;L ({formatSignedPct(selectedHoldingMetric.unrealizedPnlPct)})
+                </span>
+                <span
+                  className={`font-semibold ${
+                    selectedHoldingMetric.unrealizedPnlIDR > 0.005
+                      ? isLight
+                        ? 'text-emerald-700'
+                        : 'text-emerald-300'
+                      : selectedHoldingMetric.unrealizedPnlIDR < -0.005
+                        ? isLight
+                          ? 'text-rose-600'
+                          : 'text-rose-300'
+                        : isLight
+                          ? 'text-slate-900'
+                          : 'text-zinc-100'
+                  }`}
+                >
+                  {formatSignedIDR(selectedHoldingMetric.unrealizedPnlIDR, {
+                    compact: true,
+                  })}
+                </span>
+              </div>
+              <div>
+                <span
+                  className={`block font-sans text-[10px] ${
+                    isLight ? 'text-slate-500' : 'text-zinc-400'
+                  }`}
+                >
+                  Yield ({selectedHoldingMetric.effectiveYieldPct.toFixed(2)}%)
                 </span>
                 <span
                   className={`font-semibold ${
                     isLight ? 'text-emerald-700' : 'text-emerald-300'
                   }`}
                 >
-                  {formatIDR(selectedHoldingMetric.annualDividendIDR, { compact: true })}/yr
+                  {formatIDR(selectedHoldingMetric.annualDividendIDR, {
+                    compact: true,
+                  })}
+                  /yr
                 </span>
               </div>
               <div>
@@ -655,12 +733,13 @@ export default function HomePage() {
 
             <div className="mt-2.5">
               <div
-                className={`flex items-center justify-between text-[10px] ${
+                className={`flex flex-wrap items-center justify-between gap-1 text-[10px] ${
                   isLight ? 'text-slate-500' : 'text-zinc-400'
                 }`}
               >
                 <span>
-                  {selectedHoldingMetric.shares.toLocaleString('id-ID')} shares @{' '}
+                  {selectedHoldingMetric.shares.toLocaleString('id-ID')} sh ·
+                  Avg {formatIDR(selectedHoldingMetric.avgBuyPriceIDR)} · Mkt{' '}
                   {formatIDR(selectedHoldingMetric.effectivePriceIDR)}
                 </span>
                 <span>
@@ -714,13 +793,13 @@ export default function HomePage() {
                   {selectedJobMetric.job.title}
                 </span>
                 <span
-                  className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold uppercase ${
+                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${
                     isLight
-                      ? 'border-amber-500/40 bg-amber-100 text-amber-800'
-                      : 'border-amber-500/40 bg-amber-500/20 text-amber-200'
+                      ? 'bg-amber-100 text-amber-800'
+                      : 'bg-amber-500/20 text-amber-200'
                   }`}
                 >
-                  3D Miner
+                  {selectedJobMetric.basis} basis
                 </span>
               </div>
 
@@ -761,14 +840,16 @@ export default function HomePage() {
                     isLight ? 'text-slate-500' : 'text-zinc-400'
                   }`}
                 >
-                  Monthly Salary
+                  Monthly ({selectedJobMetric.basis.toUpperCase()})
                 </span>
                 <span
                   className={`font-semibold ${
                     isLight ? 'text-slate-900' : 'text-zinc-100'
                   }`}
                 >
-                  {formatIDR(selectedJobMetric.monthlySalaryIDR, { compact: true })}
+                  {formatIDR(selectedJobMetric.monthlySalaryIDR, {
+                    compact: true,
+                  })}
                 </span>
               </div>
               <div>
@@ -784,7 +865,10 @@ export default function HomePage() {
                     isLight ? 'text-amber-700' : 'text-amber-300'
                   }`}
                 >
-                  {formatIDR(selectedJobMetric.annualSalaryIDR, { compact: true })}/yr
+                  {formatIDR(selectedJobMetric.annualSalaryIDR, {
+                    compact: true,
+                  })}
+                  /yr
                 </span>
               </div>
               <div>
@@ -809,10 +893,14 @@ export default function HomePage() {
             </div>
 
             <div
-              className={`mt-2 flex items-center justify-end text-[11px] ${
+              className={`mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] ${
                 isLight ? 'text-slate-500' : 'text-zinc-400'
               }`}
             >
+              <span className="font-mono tabular-nums">
+                Range: {formatIDR(selectedJobMetric.minSalaryIDR, { compact: true })}{' '}
+                – {formatIDR(selectedJobMetric.maxSalaryIDR, { compact: true })}/mo
+              </span>
               <span>Drag miner across 3D floor to reposition</span>
             </div>
           </div>
@@ -827,6 +915,7 @@ export default function HomePage() {
           theme={theme}
           onClose={() => setManagingHoldingId(null)}
           onUpdateHolding={handleUpdateHolding}
+          onAddShares={handleAddSharesToHolding}
           onResetPosition={(id) => handleUpdateHoldingPosition(id, null)}
           onDeleteHolding={handleDeleteHolding}
         />
@@ -837,8 +926,10 @@ export default function HomePage() {
         <JobManageModal
           key={managedJobMetric.job.id}
           metric={managedJobMetric}
+          salaryBasis={salaryBasis}
           theme={theme}
           onClose={() => setManagingJobId(null)}
+          onChangeSalaryBasis={handleChangeSalaryBasis}
           onUpdateJob={handleUpdateJob}
           onResetPosition={(id) => handleUpdateJobPosition(id, null)}
           onDeleteJob={handleDeleteJob}

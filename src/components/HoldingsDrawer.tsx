@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import type { SelectedEntity } from './FactoryScene';
 import type { HoldingMetrics, JobMetrics, ThemeMode } from '@/lib/types';
-import { formatIDR } from '@/lib/yield-math';
+import { formatIDR, formatSignedIDR, formatSignedPct } from '@/lib/yield-math';
 
 export interface HoldingsDrawerProps {
   isOpen: boolean;
@@ -166,6 +166,18 @@ export function HoldingsDrawer({
                   const isSelected =
                     selectedEntity?.kind === 'holding' &&
                     selectedEntity.id === holding.id;
+                  const pnlColor =
+                    metric.unrealizedPnlIDR > 0.005
+                      ? isLight
+                        ? 'text-emerald-700'
+                        : 'text-emerald-300'
+                      : metric.unrealizedPnlIDR < -0.005
+                        ? isLight
+                          ? 'text-rose-600'
+                          : 'text-rose-300'
+                        : isLight
+                          ? 'text-slate-700'
+                          : 'text-zinc-300';
 
                   return (
                     <li
@@ -225,7 +237,7 @@ export function HoldingsDrawer({
                             {holding.market === 'IDX'
                               ? `${holding.lots} lots (${metric.shares.toLocaleString('id-ID')} sh)`
                               : `${metric.shares.toLocaleString('id-ID')} shares`}{' '}
-                            · {metric.effectiveYieldPct.toFixed(2)}%
+                            · Avg {formatIDR(metric.avgBuyPriceIDR)}
                           </p>
                         </button>
 
@@ -259,7 +271,7 @@ export function HoldingsDrawer({
                       </div>
 
                       <div
-                        className={`mt-2 grid grid-cols-2 gap-2 border-t pt-2 font-mono text-xs tabular-nums ${
+                        className={`mt-2 grid grid-cols-3 gap-2 border-t pt-2 font-mono text-xs tabular-nums ${
                           isLight ? 'border-slate-200' : 'border-zinc-800/70'
                         }`}
                       >
@@ -274,7 +286,21 @@ export function HoldingsDrawer({
                           <span
                             className={isLight ? 'text-slate-800' : 'text-zinc-200'}
                           >
-                            {formatIDR(metric.equityIDR)}
+                            {formatIDR(metric.equityIDR, { compact: true })}
+                          </span>
+                        </div>
+                        <div>
+                          <span
+                            className={`block font-sans text-[10px] ${
+                              isLight ? 'text-slate-500' : 'text-zinc-500'
+                            }`}
+                          >
+                            P&amp;L ({formatSignedPct(metric.unrealizedPnlPct)})
+                          </span>
+                          <span className={pnlColor}>
+                            {formatSignedIDR(metric.unrealizedPnlIDR, {
+                              compact: true,
+                            })}
                           </span>
                         </div>
                         <div className="text-right">
@@ -283,14 +309,16 @@ export function HoldingsDrawer({
                               isLight ? 'text-slate-500' : 'text-zinc-500'
                             }`}
                           >
-                            Est. Dividend / yr
+                            Div ({metric.effectiveYieldPct.toFixed(1)}%)
                           </span>
                           <span
                             className={
                               isLight ? 'text-emerald-700' : 'text-emerald-300'
                             }
                           >
-                            {formatIDR(metric.annualDividendIDR)}
+                            {formatIDR(metric.annualDividendIDR, {
+                              compact: true,
+                            })}
                           </span>
                         </div>
                       </div>
@@ -340,7 +368,7 @@ export function HoldingsDrawer({
                     isLight ? 'text-slate-600' : 'text-zinc-400'
                   }`}
                 >
-                  No job miners yet. Add a role with a monthly IDR salary range to spawn a 3D rock miner.
+                  No job miners yet. Add a role with a monthly IDR salary range.
                 </p>
               </div>
             ) : (
@@ -350,6 +378,7 @@ export function HoldingsDrawer({
                   const isSelected =
                     selectedEntity?.kind === 'job' &&
                     selectedEntity.id === job.id;
+                  const hasRange = jm.minSalaryIDR !== jm.maxSalaryIDR;
 
                   return (
                     <li
@@ -387,7 +416,7 @@ export function HoldingsDrawer({
                                   : 'bg-amber-500/20 text-amber-200'
                               }`}
                             >
-                              MINER
+                              MINER · {jm.basis.toUpperCase()}
                             </span>
                           </div>
                           <p
@@ -395,7 +424,9 @@ export function HoldingsDrawer({
                               isLight ? 'text-slate-500' : 'text-zinc-400'
                             }`}
                           >
-                            {formatIDR(jm.monthlySalaryIDR, { compact: true })}/mo
+                            {hasRange
+                              ? `${formatIDR(jm.minSalaryIDR, { compact: true })} – ${formatIDR(jm.maxSalaryIDR, { compact: true })}/mo`
+                              : `${formatIDR(jm.monthlySalaryIDR, { compact: true })}/mo`}
                           </p>
                         </button>
 

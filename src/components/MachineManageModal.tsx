@@ -4,13 +4,23 @@ import { useEffect, useMemo, useState } from 'react';
 import { getLevelProgress } from '@/lib/levels';
 import type { UpdateHoldingInput } from '@/lib/storage';
 import type { HoldingMetrics, ThemeMode } from '@/lib/types';
-import { formatIDR } from '@/lib/yield-math';
+import {
+  calculateWeightedAvgBuyPrice,
+  formatIDR,
+  formatSignedIDR,
+  formatSignedPct,
+} from '@/lib/yield-math';
 
 export interface MachineManageModalProps {
   metric: HoldingMetrics;
   theme: ThemeMode;
   onClose: () => void;
   onUpdateHolding: (holdingId: string, patch: UpdateHoldingInput) => void;
+  onAddShares: (
+    holdingId: string,
+    addedLots: number,
+    buyPriceIDR: number
+  ) => void;
   onResetPosition: (holdingId: string) => void;
   onDeleteHolding: (holdingId: string) => void;
 }
@@ -20,6 +30,7 @@ export function MachineManageModal({
   theme,
   onClose,
   onUpdateHolding,
+  onAddShares,
   onResetPosition,
   onDeleteHolding,
 }: MachineManageModalProps) {
@@ -27,8 +38,23 @@ export function MachineManageModal({
   const isLight = theme === 'light';
   const isIDX = holding.market === 'IDX';
 
+  const snapshotPriceIDR = quote?.priceIDR ?? 0;
+  const snapshotYieldPct = quote?.dividendYieldPct ?? 0;
+
   const [lotsInput, setLotsInput] = useState<string>(() =>
     String(holding.lots)
+  );
+  const [avgBuyInput, setAvgBuyInput] = useState<string>(() =>
+    String(Math.round(metric.avgBuyPriceIDR * 10000) / 10000)
+  );
+  const [isAddSharesOpen, setIsAddSharesOpen] = useState(false);
+  const [addedQtyInput, setAddedQtyInput] = useState('1');
+  const [addBuyPriceInput, setAddBuyPriceInput] = useState<string>(() =>
+    String(
+      Math.round(
+        (snapshotPriceIDR > 0 ? snapshotPriceIDR : metric.avgBuyPriceIDR) * 100
+      ) / 100
+    )
   );
   const [validationNote, setValidationNote] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -48,8 +74,52 @@ export function MachineManageModal({
     [metric.equityIDR]
   );
 
-  const snapshotPriceIDR = quote?.priceIDR ?? 0;
-  const snapshotYieldPct = quote?.dividendYieldPct ?? 0;
+  const addSharesPreview = useMemo(() => {
+    const parsedAddedLots = Number(addedQtyInput);
+    const parsedAddPrice = Number(addBuyPriceInput);
+    const validAddedLots =
+      addedQtyInput.trim() !== '' &&
+      Number.isFinite(parsedAddedLots) &&
+      parsedAddedLots > 0
+        ? parsedAddedLots
+        : 0;
+    const validAddPrice =
+      addBuyPriceInput.trim() !== '' &&
+      Number.isFinite(parsedAddPrice) &&
+      parsedAddPrice >= 0
+        ? parsedAddPrice
+        : 0;
+
+    const addedShares = validAddedLots * holding.sharesPerLot;
+    const nextLots =
+      Math.round((holding.lots + validAddedLots) * 10000) / 10000;
+    const nextShares = metric.shares + addedShares;
+    const nextAvgBuyPriceIDR =
+      validAddedLots > 0
+        ? calculateWeightedAvgBuyPrice(
+            metric.shares,
+            metric.avgBuyPriceIDR,
+            addedShares,
+            validAddPrice
+          )
+        : metric.avgBuyPriceIDR;
+
+    return {
+      validAddedLots,
+      validAddPrice,
+      addedShares,
+      nextLots,
+      nextShares,
+      nextAvgBuyPriceIDR,
+    };
+  }, [
+    addedQtyInput,
+    addBuyPriceInput,
+    holding.lots,
+    holding.sharesPerLot,
+    metric.shares,
+    metric.avgBuyPriceIDR,
+  ]);
 
   const applyLotsValue = (raw: string) => {
     setLotsInput(raw);
@@ -80,6 +150,77 @@ export function MachineManageModal({
     setValidationNote(null);
     onUpdateHolding(holding.id, { lots: next });
   };
+
+  const applyAvgBuyPrice = (raw: string) => {
+    setAvgBuyInput(raw);
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      setValidationNote('Enter a valid non-negative average buy price in IDR.');
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      setValidationNote('Average buy price must be a non-negative number.');
+      return;
+    }
+    setValidationNote(null);
+    onUpdateHolding(holding.id, { avgBuyPriceIDR: parsed });
+  };
+
+  const handleApplyAddShares = () => {
+    const parsedLots = Number(addedQtyInput);
+    if (
+      !addedQtyInput.trim() ||
+      !Number.isFinite(parsedLots) ||
+      parsedLots <= 0
+    ) {
+      setValidationNote(
+        isIDX
+          ? 'Added lots must be greater than 0.'
+          : 'Added shares must be greater than 0.'
+      );
+      return;
+    }
+
+    const parsedBuyPrice = Number(addBuyPriceInput);
+    if (
+      !addBuyPriceInput.trim() ||
+      !Number.isFinite(parsedBuyPrice) ||
+      parsedBuyPrice < 0
+    ) {
+      setValidationNote('Enter a valid non-negative buy price in IDR/share.');
+      return;
+    }
+
+    const addedShares = parsedLots * holding.sharesPerLot;
+    const nextAvg = calculateWeightedAvgBuyPrice(
+      metric.shares,
+      metric.avgBuyPriceIDR,
+      addedShares,
+      parsedBuyPrice
+    );
+    const nextLots = Math.round((holding.lots + parsedLots) * 10000) / 10000;
+
+    onAddShares(holding.id, parsedLots, parsedBuyPrice);
+    setLotsInput(String(nextLots));
+    setAvgBuyInput(String(nextAvg));
+    setAddedQtyInput('1');
+    setValidationNote(null);
+    setIsAddSharesOpen(false);
+  };
+
+  const pnlColorClass =
+    metric.unrealizedPnlIDR > 0
+      ? isLight
+        ? 'text-emerald-700'
+        : 'text-emerald-300'
+      : metric.unrealizedPnlIDR < 0
+        ? isLight
+          ? 'text-rose-600'
+          : 'text-rose-300'
+        : isLight
+          ? 'text-slate-700'
+          : 'text-zinc-200';
 
   return (
     <div
@@ -158,7 +299,7 @@ export function MachineManageModal({
 
         {/* Body */}
         <div className="max-h-[75dvh] space-y-4 overflow-y-auto px-5 py-4">
-          {/* Live Machine Output Telemetry */}
+          {/* Live Machine Output & Unrealized P&L Telemetry */}
           <div
             className={`rounded-xl border p-3.5 ${
               isLight
@@ -166,7 +307,7 @@ export function MachineManageModal({
                 : 'border-zinc-800/80 bg-zinc-900/60'
             }`}
           >
-            <div className="grid grid-cols-3 gap-2 font-mono text-xs tabular-nums">
+            <div className="grid grid-cols-2 gap-2.5 font-mono text-xs tabular-nums sm:grid-cols-4">
               <div>
                 <span
                   className={`block font-sans text-[10px] ${
@@ -185,7 +326,19 @@ export function MachineManageModal({
                     isLight ? 'text-slate-500' : 'text-zinc-400'
                   }`}
                 >
-                  Annual Dividend ({metric.effectiveYieldPct.toFixed(2)}%)
+                  Unrealized P&amp;L ({formatSignedPct(metric.unrealizedPnlPct)})
+                </span>
+                <span className={`text-sm font-semibold ${pnlColorClass}`}>
+                  {formatSignedIDR(metric.unrealizedPnlIDR, { compact: true })}
+                </span>
+              </div>
+              <div>
+                <span
+                  className={`block font-sans text-[10px] ${
+                    isLight ? 'text-slate-500' : 'text-zinc-400'
+                  }`}
+                >
+                  Dividend ({metric.effectiveYieldPct.toFixed(2)}%)
                 </span>
                 <span
                   className={`text-sm font-semibold ${
@@ -218,12 +371,13 @@ export function MachineManageModal({
 
             <div className="mt-3">
               <div
-                className={`flex items-center justify-between text-[11px] ${
+                className={`flex flex-wrap items-center justify-between gap-1 text-[11px] ${
                   isLight ? 'text-slate-500' : 'text-zinc-400'
                 }`}
               >
                 <span className="font-mono tabular-nums">
-                  {metric.shares.toLocaleString('id-ID')} shares @{' '}
+                  {metric.shares.toLocaleString('id-ID')} sh · Avg{' '}
+                  {formatIDR(metric.avgBuyPriceIDR)} · Mkt{' '}
                   {formatIDR(metric.effectivePriceIDR)}
                 </span>
                 <span>
@@ -250,75 +404,282 @@ export function MachineManageModal({
             </div>
           </div>
 
-          {/* Holding Quantity */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <label
-                htmlFor={`manage-lots-${holding.id}`}
-                className={`text-xs font-semibold ${
-                  isLight ? 'text-slate-700' : 'text-zinc-200'
-                }`}
-              >
-                {isIDX
-                  ? `Holding Lots (1 lot = ${holding.sharesPerLot} shares)`
-                  : 'Holding Shares'}
-              </label>
+          {/* Direct Holding Quantity & Average Buy Price Editors + Add Shares Trigger */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
               <span
-                className={`font-mono text-xs tabular-nums ${
+                className={`text-xs font-semibold uppercase tracking-wider ${
                   isLight ? 'text-slate-500' : 'text-zinc-400'
                 }`}
               >
-                = {metric.shares.toLocaleString('id-ID')} shares
+                Position &amp; Cost Basis
               </span>
-            </div>
-
-            <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => adjustLotsBy(-1)}
-                className={`rounded-lg border px-3 py-2 font-mono text-xs font-semibold transition ${
-                  isLight
-                    ? 'border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200'
-                    : 'border-zinc-800 bg-zinc-900 text-zinc-200 hover:border-zinc-600'
+                onClick={() => {
+                  setValidationNote(null);
+                  setIsAddSharesOpen((prev) => !prev);
+                }}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                  isAddSharesOpen
+                    ? isLight
+                      ? 'border-slate-300 bg-slate-200 text-slate-800'
+                      : 'border-zinc-700 bg-zinc-800 text-zinc-200'
+                    : isLight
+                      ? 'border-emerald-600/40 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                      : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
                 }`}
               >
-                -1
+                {isAddSharesOpen ? 'Close Add Shares' : '+ Add Shares'}
               </button>
+            </div>
+
+            {/* Weighted-Average Add Shares Sub-View */}
+            {isAddSharesOpen && (
+              <div
+                className={`space-y-3 rounded-xl border p-3.5 ${
+                  isLight
+                    ? 'border-emerald-300 bg-emerald-50/70'
+                    : 'border-emerald-500/35 bg-emerald-950/25'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span
+                    className={`text-xs font-semibold ${
+                      isLight ? 'text-emerald-900' : 'text-emerald-200'
+                    }`}
+                  >
+                    Add Shares (Weighted Average Buy Price)
+                  </span>
+                  {snapshotPriceIDR > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAddBuyPriceInput(
+                          String(Math.round(snapshotPriceIDR * 100) / 100)
+                        )
+                      }
+                      className={`text-[11px] font-medium underline-offset-2 hover:underline ${
+                        isLight ? 'text-emerald-700' : 'text-emerald-300'
+                      }`}
+                    >
+                      Use Market ({formatIDR(snapshotPriceIDR)})
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <label
+                      htmlFor={`add-shares-qty-${holding.id}`}
+                      className={`block text-[11px] font-medium ${
+                        isLight ? 'text-slate-700' : 'text-zinc-300'
+                      }`}
+                    >
+                      {isIDX
+                        ? `Added Lots (1 lot = ${holding.sharesPerLot} sh)`
+                        : 'Added Shares'}
+                    </label>
+                    <input
+                      id={`add-shares-qty-${holding.id}`}
+                      type="number"
+                      step="any"
+                      min="0"
+                      value={addedQtyInput}
+                      onChange={(e) => setAddedQtyInput(e.target.value)}
+                      className={`w-full rounded-lg border px-3 py-1.5 font-mono text-sm tabular-nums focus:border-emerald-500 focus:outline-none ${
+                        isLight
+                          ? 'border-emerald-300 bg-white text-slate-900'
+                          : 'border-zinc-700 bg-zinc-950 text-zinc-100'
+                      }`}
+                    />
+                  </div>
+
+                  <div className="space-y-1">
+                    <label
+                      htmlFor={`add-shares-price-${holding.id}`}
+                      className={`block text-[11px] font-medium ${
+                        isLight ? 'text-slate-700' : 'text-zinc-300'
+                      }`}
+                    >
+                      Buy Price (IDR / share)
+                    </label>
+                    <input
+                      id={`add-shares-price-${holding.id}`}
+                      type="number"
+                      step="any"
+                      min="0"
+                      value={addBuyPriceInput}
+                      onChange={(e) => setAddBuyPriceInput(e.target.value)}
+                      className={`w-full rounded-lg border px-3 py-1.5 font-mono text-sm tabular-nums focus:border-emerald-500 focus:outline-none ${
+                        isLight
+                          ? 'border-emerald-300 bg-white text-slate-900'
+                          : 'border-zinc-700 bg-zinc-950 text-zinc-100'
+                      }`}
+                    />
+                  </div>
+                </div>
+
+                <div
+                  className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 font-mono text-xs tabular-nums ${
+                    isLight
+                      ? 'border-emerald-200 bg-white/85 text-slate-800'
+                      : 'border-emerald-500/20 bg-zinc-950/70 text-zinc-200'
+                  }`}
+                >
+                  <div>
+                    <span
+                      className={`block font-sans text-[10px] ${
+                        isLight ? 'text-slate-500' : 'text-zinc-400'
+                      }`}
+                    >
+                      New Total Quantity
+                    </span>
+                    <span className="font-semibold">
+                      {isIDX
+                        ? `${addSharesPreview.nextLots} lots (${addSharesPreview.nextShares.toLocaleString('id-ID')} sh)`
+                        : `${addSharesPreview.nextShares.toLocaleString('id-ID')} shares`}
+                    </span>
+                  </div>
+                  <div className="text-right">
+                    <span
+                      className={`block font-sans text-[10px] ${
+                        isLight ? 'text-slate-500' : 'text-zinc-400'
+                      }`}
+                    >
+                      New Weighted Avg Buy
+                    </span>
+                    <span
+                      className={`font-semibold ${
+                        isLight ? 'text-emerald-700' : 'text-emerald-300'
+                      }`}
+                    >
+                      {formatIDR(addSharesPreview.nextAvgBuyPriceIDR, {
+                        decimals:
+                          addSharesPreview.nextAvgBuyPriceIDR % 1 === 0 ? 0 : 2,
+                      })}
+                      /sh
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={handleApplyAddShares}
+                    className="rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 transition hover:bg-emerald-400"
+                  >
+                    Apply Add Shares
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Direct Lots / Shares Input */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label
+                  htmlFor={`manage-lots-${holding.id}`}
+                  className={`text-xs font-semibold ${
+                    isLight ? 'text-slate-700' : 'text-zinc-200'
+                  }`}
+                >
+                  {isIDX
+                    ? `Holding Lots (1 lot = ${holding.sharesPerLot} shares)`
+                    : 'Holding Shares'}
+                </label>
+                <span
+                  className={`font-mono text-xs tabular-nums ${
+                    isLight ? 'text-slate-500' : 'text-zinc-400'
+                  }`}
+                >
+                  = {metric.shares.toLocaleString('id-ID')} shares
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => adjustLotsBy(-1)}
+                  className={`rounded-lg border px-3 py-2 font-mono text-xs font-semibold transition ${
+                    isLight
+                      ? 'border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      : 'border-zinc-800 bg-zinc-900 text-zinc-200 hover:border-zinc-600'
+                  }`}
+                >
+                  -1
+                </button>
+                <input
+                  id={`manage-lots-${holding.id}`}
+                  type="number"
+                  step="any"
+                  min="0"
+                  value={lotsInput}
+                  onChange={(e) => applyLotsValue(e.target.value)}
+                  className={`w-full rounded-lg border px-3 py-2 font-mono text-sm tabular-nums focus:border-emerald-500 focus:outline-none ${
+                    isLight
+                      ? 'border-slate-300 bg-white text-slate-900'
+                      : 'border-zinc-800 bg-zinc-950 text-zinc-100'
+                  }`}
+                />
+                <button
+                  type="button"
+                  onClick={() => adjustLotsBy(1)}
+                  className={`rounded-lg border px-3 py-2 font-mono text-xs font-semibold transition ${
+                    isLight
+                      ? 'border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      : 'border-zinc-800 bg-zinc-900 text-zinc-200 hover:border-zinc-600'
+                  }`}
+                >
+                  +1
+                </button>
+                <button
+                  type="button"
+                  onClick={() => adjustLotsBy(10)}
+                  className={`rounded-lg border px-3 py-2 font-mono text-xs font-semibold transition ${
+                    isLight
+                      ? 'border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      : 'border-zinc-800 bg-zinc-900 text-zinc-200 hover:border-zinc-600'
+                  }`}
+                >
+                  +10
+                </button>
+              </div>
+            </div>
+
+            {/* Direct Average Buy Price Input */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label
+                  htmlFor={`manage-avg-buy-${holding.id}`}
+                  className={`text-xs font-semibold ${
+                    isLight ? 'text-slate-700' : 'text-zinc-200'
+                  }`}
+                >
+                  Average Buy Price (IDR / share)
+                </label>
+                <span
+                  className={`font-mono text-xs tabular-nums ${
+                    isLight ? 'text-slate-500' : 'text-zinc-400'
+                  }`}
+                >
+                  Cost Basis: {formatIDR(metric.costBasisIDR, { compact: true })}
+                </span>
+              </div>
+
               <input
-                id={`manage-lots-${holding.id}`}
+                id={`manage-avg-buy-${holding.id}`}
                 type="number"
                 step="any"
                 min="0"
-                value={lotsInput}
-                onChange={(e) => applyLotsValue(e.target.value)}
+                value={avgBuyInput}
+                onChange={(e) => applyAvgBuyPrice(e.target.value)}
                 className={`w-full rounded-lg border px-3 py-2 font-mono text-sm tabular-nums focus:border-emerald-500 focus:outline-none ${
                   isLight
                     ? 'border-slate-300 bg-white text-slate-900'
                     : 'border-zinc-800 bg-zinc-950 text-zinc-100'
                 }`}
               />
-              <button
-                type="button"
-                onClick={() => adjustLotsBy(1)}
-                className={`rounded-lg border px-3 py-2 font-mono text-xs font-semibold transition ${
-                  isLight
-                    ? 'border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200'
-                    : 'border-zinc-800 bg-zinc-900 text-zinc-200 hover:border-zinc-600'
-                }`}
-              >
-                +1
-              </button>
-              <button
-                type="button"
-                onClick={() => adjustLotsBy(10)}
-                className={`rounded-lg border px-3 py-2 font-mono text-xs font-semibold transition ${
-                  isLight
-                    ? 'border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200'
-                    : 'border-zinc-800 bg-zinc-900 text-zinc-200 hover:border-zinc-600'
-                }`}
-              >
-                +10
-              </button>
             </div>
           </div>
 

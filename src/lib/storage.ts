@@ -8,9 +8,14 @@ import {
   type Market,
   type Position3D,
   type QuoteSource,
+  type SalaryBasis,
   type ThemeMode,
 } from './types';
-import { normalizeTicker } from './yield-math';
+import {
+  calculateWeightedAvgBuyPrice,
+  normalizeTicker,
+  resolveShares,
+} from './yield-math';
 
 export const STORAGE_KEY = 'stockmint3d:state:v1';
 
@@ -25,8 +30,7 @@ export interface NewHoldingInput {
   market: Market;
   lots: number;
   sharesPerLot?: number;
-  manualPriceIDR?: number;
-  manualYieldPct?: number;
+  avgBuyPriceIDR?: number;
   position3D?: Position3D;
 }
 
@@ -35,25 +39,27 @@ export interface UpdateHoldingInput {
   market?: Market;
   lots?: number;
   sharesPerLot?: number;
-  manualPriceIDR?: number | null;
-  manualYieldPct?: number | null;
+  avgBuyPriceIDR?: number;
   position3D?: Position3D | null;
 }
 
 export interface NewJobInput {
   title: string;
-  monthlySalaryIDR: number;
+  minSalaryIDR: number;
+  maxSalaryIDR: number;
   position3D?: Position3D;
 }
 
 export interface UpdateJobInput {
   title?: string;
-  monthlySalaryIDR?: number;
+  minSalaryIDR?: number;
+  maxSalaryIDR?: number;
   position3D?: Position3D | null;
 }
 
 const VALID_MARKETS = new Set<Market>(['IDX', 'US', 'GLOBAL']);
 const VALID_SOURCES = new Set<QuoteSource>(['live', 'cache', 'fallback']);
+const VALID_SALARY_BASES = new Set<SalaryBasis>(['min', 'mid', 'max']);
 
 function getDefaultStorage(): StorageLike | null {
   if (typeof window === 'undefined') {
@@ -77,6 +83,7 @@ export function createEmptyState(): LocalStorageState {
   return {
     holdings: [],
     jobs: [],
+    salaryBasis: 'mid',
     quotesCache: {},
     lastSyncedAt: null,
     theme: 'dark',
@@ -161,8 +168,7 @@ function sanitizeHolding(raw: unknown): Holding | null {
       ? raw.createdAt
       : new Date().toISOString();
 
-  const manualPriceIDR = sanitizeOptionalNonNegative(raw.manualPriceIDR);
-  const manualYieldPct = sanitizeOptionalNonNegative(raw.manualYieldPct);
+  const avgBuyPriceIDR = sanitizeOptionalNonNegative(raw.avgBuyPriceIDR);
   const position3D = sanitizePosition3D(raw.position3D);
 
   const holding: Holding = {
@@ -174,11 +180,8 @@ function sanitizeHolding(raw: unknown): Holding | null {
     createdAt,
   };
 
-  if (manualPriceIDR !== undefined) {
-    holding.manualPriceIDR = manualPriceIDR;
-  }
-  if (manualYieldPct !== undefined) {
-    holding.manualYieldPct = manualYieldPct;
+  if (avgBuyPriceIDR !== undefined) {
+    holding.avgBuyPriceIDR = avgBuyPriceIDR;
   }
   if (position3D !== undefined) {
     holding.position3D = position3D;
@@ -196,15 +199,10 @@ function sanitizeJob(raw: unknown): Job | null {
   }
   const title = raw.title.trim().slice(0, 80);
 
-  let monthlySalaryIDR: number | null = null;
+  let minSalaryIDR: number | null = null;
+  let maxSalaryIDR: number | null = null;
+
   if (
-    typeof raw.monthlySalaryIDR === 'number' &&
-    Number.isFinite(raw.monthlySalaryIDR) &&
-    raw.monthlySalaryIDR >= 0
-  ) {
-    monthlySalaryIDR = raw.monthlySalaryIDR;
-  } else if (
-    // Migrate legacy min/max job records to a single fixed monthly value
     typeof raw.minSalaryIDR === 'number' &&
     Number.isFinite(raw.minSalaryIDR) &&
     raw.minSalaryIDR >= 0 &&
@@ -212,10 +210,18 @@ function sanitizeJob(raw: unknown): Job | null {
     Number.isFinite(raw.maxSalaryIDR) &&
     raw.maxSalaryIDR >= 0
   ) {
-    monthlySalaryIDR = (raw.minSalaryIDR + raw.maxSalaryIDR) / 2;
+    minSalaryIDR = Math.min(raw.minSalaryIDR, raw.maxSalaryIDR);
+    maxSalaryIDR = Math.max(raw.minSalaryIDR, raw.maxSalaryIDR);
+  } else if (
+    typeof raw.monthlySalaryIDR === 'number' &&
+    Number.isFinite(raw.monthlySalaryIDR) &&
+    raw.monthlySalaryIDR >= 0
+  ) {
+    minSalaryIDR = raw.monthlySalaryIDR;
+    maxSalaryIDR = raw.monthlySalaryIDR;
   }
 
-  if (monthlySalaryIDR === null) {
+  if (minSalaryIDR === null || maxSalaryIDR === null) {
     return null;
   }
 
@@ -230,7 +236,8 @@ function sanitizeJob(raw: unknown): Job | null {
   const job: Job = {
     id,
     title,
-    monthlySalaryIDR,
+    minSalaryIDR,
+    maxSalaryIDR,
     createdAt,
   };
   if (position3D !== undefined) {
@@ -332,10 +339,16 @@ export function loadState(storage?: StorageLike): LocalStorageState {
     const lastSyncedAt =
       typeof parsed.lastSyncedAt === 'string' ? parsed.lastSyncedAt : null;
     const theme: ThemeMode = parsed.theme === 'light' ? 'light' : 'dark';
+    const salaryBasis: SalaryBasis =
+      typeof parsed.salaryBasis === 'string' &&
+      VALID_SALARY_BASES.has(parsed.salaryBasis as SalaryBasis)
+        ? (parsed.salaryBasis as SalaryBasis)
+        : 'mid';
 
     return {
       holdings,
       jobs,
+      salaryBasis,
       quotesCache,
       lastSyncedAt,
       theme,
@@ -394,14 +407,10 @@ export function addHolding(
     createdAt: new Date().toISOString(),
   };
 
-  const manualPriceIDR = sanitizeOptionalNonNegative(input.manualPriceIDR);
-  const manualYieldPct = sanitizeOptionalNonNegative(input.manualYieldPct);
+  const avgBuyPriceIDR = sanitizeOptionalNonNegative(input.avgBuyPriceIDR);
   const position3D = sanitizePosition3D(input.position3D);
-  if (manualPriceIDR !== undefined) {
-    holding.manualPriceIDR = manualPriceIDR;
-  }
-  if (manualYieldPct !== undefined) {
-    holding.manualYieldPct = manualYieldPct;
+  if (avgBuyPriceIDR !== undefined) {
+    holding.avgBuyPriceIDR = avgBuyPriceIDR;
   }
   if (position3D !== undefined) {
     holding.position3D = position3D;
@@ -455,21 +464,10 @@ export function updateHolding(
       sharesPerLot,
     };
 
-    if (patch.manualPriceIDR === null) {
-      delete updated.manualPriceIDR;
-    } else if (patch.manualPriceIDR !== undefined) {
-      const sanitized = sanitizeOptionalNonNegative(patch.manualPriceIDR);
-      if (sanitized !== undefined) {
-        updated.manualPriceIDR = sanitized;
-      }
-    }
-
-    if (patch.manualYieldPct === null) {
-      delete updated.manualYieldPct;
-    } else if (patch.manualYieldPct !== undefined) {
-      const sanitized = sanitizeOptionalNonNegative(patch.manualYieldPct);
-      if (sanitized !== undefined) {
-        updated.manualYieldPct = sanitized;
+    if (patch.avgBuyPriceIDR !== undefined) {
+      const sanitizedAvg = sanitizeOptionalNonNegative(patch.avgBuyPriceIDR);
+      if (sanitizedAvg !== undefined) {
+        updated.avgBuyPriceIDR = sanitizedAvg;
       }
     }
 
@@ -483,6 +481,72 @@ export function updateHolding(
     }
 
     return updated;
+  });
+
+  const nextState: LocalStorageState = {
+    ...current,
+    holdings: nextHoldings,
+  };
+  saveState(nextState, storage);
+  return nextState;
+}
+
+/**
+ * Adds shares/lots to a specific holding (`id` strictly isolated) and recalculates
+ * its weighted average buy price in IDR per share.
+ */
+export function addSharesToHolding(
+  id: string,
+  addedLots: number,
+  buyPriceIDR: number,
+  storage?: StorageLike
+): LocalStorageState {
+  if (
+    !Number.isFinite(addedLots) ||
+    addedLots <= 0 ||
+    !Number.isFinite(buyPriceIDR) ||
+    buyPriceIDR < 0
+  ) {
+    return loadState(storage);
+  }
+
+  const current = loadState(storage);
+  const nextHoldings = current.holdings.map((existing) => {
+    if (existing.id !== id) {
+      return existing;
+    }
+
+    const oldShares = resolveShares(existing);
+    const addedShares = addedLots * existing.sharesPerLot;
+    const normalized = normalizeTicker(existing.ticker, existing.market);
+    const cachedPrice =
+      current.quotesCache[existing.ticker]?.priceIDR ??
+      current.quotesCache[normalized]?.priceIDR;
+    const oldAvg =
+      typeof existing.avgBuyPriceIDR === 'number' &&
+      Number.isFinite(existing.avgBuyPriceIDR) &&
+      existing.avgBuyPriceIDR >= 0
+        ? existing.avgBuyPriceIDR
+        : typeof cachedPrice === 'number' &&
+            Number.isFinite(cachedPrice) &&
+            cachedPrice >= 0
+          ? cachedPrice
+          : buyPriceIDR;
+
+    const nextAvgBuyPriceIDR = calculateWeightedAvgBuyPrice(
+      oldShares,
+      oldAvg,
+      addedShares,
+      buyPriceIDR
+    );
+    const nextLots =
+      Math.round((existing.lots + addedLots) * 10000) / 10000;
+
+    return {
+      ...existing,
+      lots: nextLots,
+      avgBuyPriceIDR: nextAvgBuyPriceIDR,
+    };
   });
 
   const nextState: LocalStorageState = {
@@ -527,6 +591,19 @@ export function setThemePreference(
   return nextState;
 }
 
+export function setSalaryBasisPreference(
+  salaryBasis: SalaryBasis,
+  storage?: StorageLike
+): LocalStorageState {
+  const current = loadState(storage);
+  const nextState: LocalStorageState = {
+    ...current,
+    salaryBasis: VALID_SALARY_BASES.has(salaryBasis) ? salaryBasis : 'mid',
+  };
+  saveState(nextState, storage);
+  return nextState;
+}
+
 export function addJob(
   input: NewJobInput,
   storage?: StorageLike
@@ -537,15 +614,20 @@ export function addJob(
     throw new Error('Job title is required');
   }
 
-  const monthlySalaryIDR =
-    Number.isFinite(input.monthlySalaryIDR) && input.monthlySalaryIDR >= 0
-      ? input.monthlySalaryIDR
+  const rawMin =
+    Number.isFinite(input.minSalaryIDR) && input.minSalaryIDR >= 0
+      ? input.minSalaryIDR
       : 0;
+  const rawMax =
+    Number.isFinite(input.maxSalaryIDR) && input.maxSalaryIDR >= 0
+      ? input.maxSalaryIDR
+      : rawMin;
 
   const job: Job = {
     id: generateId(),
     title,
-    monthlySalaryIDR,
+    minSalaryIDR: Math.min(rawMin, rawMax),
+    maxSalaryIDR: Math.max(rawMin, rawMax),
     createdAt: new Date().toISOString(),
   };
 
@@ -578,17 +660,25 @@ export function updateJob(
         ? patch.title.trim().slice(0, 80) || existing.title
         : existing.title;
 
-    const monthlySalaryIDR =
-      patch.monthlySalaryIDR !== undefined &&
-      Number.isFinite(patch.monthlySalaryIDR) &&
-      patch.monthlySalaryIDR >= 0
-        ? patch.monthlySalaryIDR
-        : existing.monthlySalaryIDR;
+    const rawMin =
+      patch.minSalaryIDR !== undefined &&
+      Number.isFinite(patch.minSalaryIDR) &&
+      patch.minSalaryIDR >= 0
+        ? patch.minSalaryIDR
+        : existing.minSalaryIDR;
+
+    const rawMax =
+      patch.maxSalaryIDR !== undefined &&
+      Number.isFinite(patch.maxSalaryIDR) &&
+      patch.maxSalaryIDR >= 0
+        ? patch.maxSalaryIDR
+        : existing.maxSalaryIDR;
 
     const updated: Job = {
       ...existing,
       title,
-      monthlySalaryIDR,
+      minSalaryIDR: Math.min(rawMin, rawMax),
+      maxSalaryIDR: Math.max(rawMin, rawMax),
     };
 
     if (patch.position3D === null) {

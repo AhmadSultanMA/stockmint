@@ -6,6 +6,8 @@ export type LevelTierId = 1 | 2 | 3 | 4 | 5;
 
 export type ThemeMode = 'dark' | 'light';
 
+export type SalaryBasis = 'min' | 'mid' | 'max';
+
 export const SECONDS_PER_YEAR = 31_536_000;
 export const MONTHS_PER_YEAR = 12;
 
@@ -44,7 +46,7 @@ export interface DailyQuoteDTO {
 }
 
 /**
- * User holding persisted in browser localStorage.
+ * User stock holding persisted in browser localStorage (Real Mode Only).
  */
 export interface Holding {
   id: string;
@@ -52,28 +54,32 @@ export interface Holding {
   market: Market;
   lots: number;
   sharesPerLot: number;
-  manualPriceIDR?: number;
-  manualYieldPct?: number;
+  avgBuyPriceIDR?: number;
   position3D?: Position3D;
   createdAt: string;
 }
 
 /**
- * User job / active income role persisted in browser localStorage.
+ * User job / active income role (monthly salary range) persisted in browser localStorage.
  */
 export interface Job {
   id: string;
   title: string;
-  monthlySalaryIDR: number;
+  minSalaryIDR: number;
+  maxSalaryIDR: number;
   position3D?: Position3D;
   createdAt: string;
 }
 
 /**
- * Derived calculation output for a single job's fixed monthly salary.
+ * Derived calculation output for a single job's monthly salary range.
  */
 export interface JobMetrics {
   job: Job;
+  basis: SalaryBasis;
+  minSalaryIDR: number;
+  maxSalaryIDR: number;
+  midSalaryIDR: number;
   monthlySalaryIDR: number;
   annualSalaryIDR: number;
   perSecondIDR: number;
@@ -92,7 +98,7 @@ export interface LevelTier {
 }
 
 /**
- * Derived calculation output for a single holding.
+ * Derived calculation output for a single holding (Real Mode Only).
  */
 export interface HoldingMetrics {
   holding: Holding;
@@ -100,9 +106,12 @@ export interface HoldingMetrics {
   shares: number;
   effectivePriceIDR: number;
   effectiveYieldPct: number;
-  isManualPrice: boolean;
-  isManualYield: boolean;
-  priceSource: QuoteSource | 'manual' | 'missing';
+  avgBuyPriceIDR: number;
+  hasAvgBuyPrice: boolean;
+  costBasisIDR: number;
+  unrealizedPnlIDR: number;
+  unrealizedPnlPct: number;
+  priceSource: QuoteSource | 'missing';
   equityIDR: number;
   annualDividendIDR: number;
   perSecondIDR: number;
@@ -115,9 +124,15 @@ export interface HoldingMetrics {
 export interface PortfolioMetrics {
   holdings: HoldingMetrics[];
   jobs: JobMetrics[];
+  salaryBasis: SalaryBasis;
   totalEquityIDR: number;
+  totalCostBasisIDR: number;
+  totalUnrealizedPnlIDR: number;
+  totalUnrealizedPnlPct: number;
   totalAnnualDividendIDR: number;
   dividendPerSecondIDR: number;
+  totalMinMonthlySalaryIDR: number;
+  totalMaxMonthlySalaryIDR: number;
   totalMonthlySalaryIDR: number;
   totalAnnualSalaryIDR: number;
   salaryPerSecondIDR: number;
@@ -134,6 +149,7 @@ export interface PortfolioMetrics {
 export interface LocalStorageState {
   holdings: Holding[];
   jobs: Job[];
+  salaryBasis?: SalaryBasis;
   quotesCache: Record<string, DailyQuoteDTO>;
   lastSyncedAt: string | null;
   theme?: ThemeMode;

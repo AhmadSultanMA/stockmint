@@ -10,7 +10,7 @@ import {
   type Market,
   type ThemeMode,
 } from '@/lib/types';
-import { formatIDR } from '@/lib/yield-math';
+import { formatIDR, formatSignedIDR, formatSignedPct } from '@/lib/yield-math';
 
 interface SearchResultItem {
   symbol: string;
@@ -59,6 +59,7 @@ export function AddHoldingModal({
   const [selectedSymbol, setSelectedSymbol] = useState<string>('');
   const [selectedMeta, setSelectedMeta] = useState<SearchResultItem | null>(null);
   const [quantity, setQuantity] = useState('10');
+  const [customAvgInput, setCustomAvgInput] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [deletePassword, setDeletePassword] = useState('');
@@ -132,7 +133,6 @@ export function AddHoldingModal({
     return map;
   }, [catalogQuotes]);
 
-  // Combine cached daily quotes + live search results so ALL stocks are discoverable
   const filteredCatalog = useMemo(() => {
     const q = search.trim().toUpperCase();
     return catalogQuotes.filter((item) => {
@@ -186,13 +186,35 @@ export function AddHoldingModal({
 
   const sharesPerLot = DEFAULT_SHARES_PER_LOT[selectedMarket];
 
+  const resolvedAvgInput =
+    customAvgInput !== null
+      ? customAvgInput
+      : selectedQuote
+        ? String(Math.round(selectedQuote.priceIDR * 100) / 100)
+        : '';
+
   const preview = useMemo(() => {
     const qtyNum = Number(quantity);
     const validQty = Number.isFinite(qtyNum) && qtyNum >= 0 ? qtyNum : 0;
     const shares = validQty * sharesPerLot;
     const priceIDR = selectedQuote?.priceIDR ?? 0;
     const yieldPct = selectedQuote?.dividendYieldPct ?? 0;
+    const parsedAvg = Number(resolvedAvgInput);
+    const avgBuyPriceIDR =
+      resolvedAvgInput.trim() !== '' &&
+      Number.isFinite(parsedAvg) &&
+      parsedAvg >= 0
+        ? parsedAvg
+        : priceIDR;
+    const costBasisIDR = shares * avgBuyPriceIDR;
     const equityIDR = shares * priceIDR;
+    const unrealizedPnlIDR = selectedQuote
+      ? (priceIDR - avgBuyPriceIDR) * shares
+      : 0;
+    const unrealizedPnlPct =
+      selectedQuote && costBasisIDR > 0
+        ? (unrealizedPnlIDR / costBasisIDR) * 100
+        : 0;
     const annualDividendIDR = equityIDR * (yieldPct / 100);
     const perSecondIDR = annualDividendIDR / SECONDS_PER_YEAR;
     const tier = getLevelTier(equityIDR);
@@ -200,12 +222,16 @@ export function AddHoldingModal({
       shares,
       priceIDR,
       yieldPct,
+      avgBuyPriceIDR,
+      costBasisIDR,
       equityIDR,
+      unrealizedPnlIDR,
+      unrealizedPnlPct,
       annualDividendIDR,
       perSecondIDR,
       tier,
     };
-  }, [quantity, sharesPerLot, selectedQuote]);
+  }, [quantity, sharesPerLot, selectedQuote, resolvedAvgInput]);
 
   if (!isOpen) {
     return null;
@@ -230,16 +256,25 @@ export function AddHoldingModal({
       return;
     }
 
+    const trimmedAvg = resolvedAvgInput.trim();
+    const avgNum = Number(trimmedAvg);
+    if (!trimmedAvg || !Number.isFinite(avgNum) || avgNum < 0) {
+      setError('Enter a valid average buy price in IDR per share.');
+      return;
+    }
+
     onAddHolding(
       {
         ticker: activeSymbol,
         market: selectedMarket,
         lots: qtyNum,
         sharesPerLot,
+        avgBuyPriceIDR: avgNum,
       },
       selectedQuote
     );
     setQuantity('10');
+    setCustomAvgInput(null);
     setSearch('');
     setRemoteResults([]);
     setSelectedSymbol('');
@@ -298,35 +333,39 @@ export function AddHoldingModal({
     >
       <form
         onSubmit={handleSubmit}
-        className={`flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border shadow-2xl transition-colors ${isLight
+        className={`flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border shadow-2xl transition-colors ${
+          isLight
             ? 'border-slate-200 bg-white text-slate-900'
             : 'border-zinc-800 bg-zinc-950 text-zinc-100'
-          }`}
+        }`}
       >
         {/* Header */}
         <div
-          className={`flex items-center justify-between border-b px-5 py-4 ${isLight ? 'border-slate-200' : 'border-zinc-800'
-            }`}
+          className={`flex items-center justify-between border-b px-5 py-4 ${
+            isLight ? 'border-slate-200' : 'border-zinc-800'
+          }`}
         >
           <div>
             <h2 className="text-base font-semibold tracking-tight">
               Add Holding
             </h2>
             <p
-              className={`text-xs ${isLight ? 'text-slate-500' : 'text-zinc-400'
-                }`}
+              className={`text-xs ${
+                isLight ? 'text-slate-500' : 'text-zinc-400'
+              }`}
             >
-              Search any IDX, US, or Global stock — price &amp; yield fetch automatically
+              Search any IDX, US, or Global stock — market price &amp; yield sync daily
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close add holding modal"
-            className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${isLight
+            className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${
+              isLight
                 ? 'border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200'
                 : 'border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-600'
-              }`}
+            }`}
           >
             Close
           </button>
@@ -348,14 +387,15 @@ export function AddHoldingModal({
                   key={tab.id}
                   type="button"
                   onClick={() => setMarketFilter(tab.id)}
-                  className={`rounded-lg border px-2 py-1.5 text-xs font-medium transition ${marketFilter === tab.id
+                  className={`rounded-lg border px-2 py-1.5 text-xs font-medium transition ${
+                    marketFilter === tab.id
                       ? isLight
                         ? 'border-emerald-600/50 bg-emerald-100 text-emerald-800'
                         : 'border-emerald-500/60 bg-emerald-500/20 text-emerald-100'
                       : isLight
                         ? 'border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300'
                         : 'border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-700'
-                    }`}
+                  }`}
                 >
                   {tab.label}
                 </button>
@@ -368,10 +408,11 @@ export function AddHoldingModal({
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search any stock (e.g. GOTO, ANTM, BRPT, TSLA, NVDA)…"
               aria-label="Search stock ticker"
-              className={`w-full rounded-lg border px-3 py-2 font-mono text-sm uppercase focus:border-emerald-500 focus:outline-none ${isLight
+              className={`w-full rounded-lg border px-3 py-2 font-mono text-sm uppercase focus:border-emerald-500 focus:outline-none ${
+                isLight
                   ? 'border-slate-300 bg-white text-slate-900 placeholder:normal-case placeholder:text-slate-400'
                   : 'border-zinc-800 bg-zinc-900 text-zinc-100 placeholder:normal-case placeholder:text-zinc-500'
-                }`}
+              }`}
             />
           </div>
 
@@ -379,8 +420,9 @@ export function AddHoldingModal({
           <div className="space-y-1.5">
             <div className="flex items-center justify-between text-[11px]">
               <span
-                className={`font-semibold uppercase tracking-wider ${isLight ? 'text-slate-500' : 'text-zinc-400'
-                  }`}
+                className={`font-semibold uppercase tracking-wider ${
+                  isLight ? 'text-slate-500' : 'text-zinc-400'
+                }`}
               >
                 {search.trim().length >= 2
                   ? `Search Results (${filteredCatalog.length + filteredRemoteOnly.length})`
@@ -394,15 +436,17 @@ export function AddHoldingModal({
             <div
               role="listbox"
               aria-label="Stock quote list"
-              className={`max-h-56 space-y-1 overflow-y-auto rounded-xl border p-1.5 ${isLight
+              className={`max-h-52 space-y-1 overflow-y-auto rounded-xl border p-1.5 ${
+                isLight
                   ? 'border-slate-200 bg-slate-50/70'
                   : 'border-zinc-800 bg-zinc-900/50'
-                }`}
+              }`}
             >
               {filteredCatalog.length === 0 && filteredRemoteOnly.length === 0 ? (
                 <p
-                  className={`py-6 text-center text-xs ${isLight ? 'text-slate-500' : 'text-zinc-500'
-                    }`}
+                  className={`py-6 text-center text-xs ${
+                    isLight ? 'text-slate-500' : 'text-zinc-500'
+                  }`}
                 >
                   {isSearchingRemote
                     ? 'Searching global stock exchanges…'
@@ -418,20 +462,22 @@ export function AddHoldingModal({
                         key={item.symbol}
                         role="option"
                         aria-selected={isActive}
-                        className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 transition ${isActive
+                        className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 transition ${
+                          isActive
                             ? isLight
                               ? 'border-emerald-500 bg-emerald-50 text-slate-900'
                               : 'border-emerald-500/70 bg-emerald-950/40 text-zinc-50'
                             : isLight
                               ? 'border-transparent bg-white text-slate-800 hover:border-slate-200'
                               : 'border-transparent bg-zinc-950/70 text-zinc-200 hover:border-zinc-700'
-                          }`}
+                        }`}
                       >
                         <button
                           type="button"
                           onClick={() => {
                             setSelectedSymbol(item.symbol);
                             setSelectedMeta(null);
+                            setCustomAvgInput(null);
                           }}
                           className="flex flex-1 items-center justify-between gap-2 text-left focus:outline-none"
                         >
@@ -440,22 +486,24 @@ export function AddHoldingModal({
                               {item.symbol}
                             </span>
                             <span
-                              className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${isLight
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                isLight
                                   ? 'bg-slate-200 text-slate-700'
                                   : 'bg-zinc-800 text-zinc-300'
-                                }`}
+                              }`}
                             >
                               {market}
                             </span>
                             <span
-                              className={`rounded px-1.5 py-0.5 font-mono text-[9px] uppercase ${item.source === 'live'
+                              className={`rounded px-1.5 py-0.5 font-mono text-[9px] uppercase ${
+                                item.source === 'live'
                                   ? isLight
                                     ? 'bg-emerald-100 text-emerald-700'
                                     : 'bg-emerald-500/20 text-emerald-300'
                                   : isLight
                                     ? 'bg-slate-100 text-slate-500'
                                     : 'bg-zinc-800 text-zinc-400'
-                                }`}
+                              }`}
                             >
                               {item.source}
                             </span>
@@ -466,8 +514,9 @@ export function AddHoldingModal({
                               {formatIDR(item.priceIDR)}
                             </div>
                             <div
-                              className={`text-[10px] ${isLight ? 'text-emerald-700' : 'text-emerald-300'
-                                }`}
+                              className={`text-[10px] ${
+                                isLight ? 'text-emerald-700' : 'text-emerald-300'
+                              }`}
                             >
                               Yield {item.dividendYieldPct.toFixed(2)}%
                             </div>
@@ -483,10 +532,11 @@ export function AddHoldingModal({
                           }}
                           aria-label={`Delete ${item.symbol} from list`}
                           title={`Delete ${item.symbol}`}
-                          className={`shrink-0 rounded-md border px-2 py-1 text-[10px] font-semibold transition ${isLight
+                          className={`shrink-0 rounded-md border px-2 py-1 text-[10px] font-semibold transition ${
+                            isLight
                               ? 'border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100'
                               : 'border-rose-500/30 bg-rose-950/30 text-rose-300 hover:bg-rose-950/60'
-                            }`}
+                          }`}
                         >
                           Delete
                         </button>
@@ -505,15 +555,17 @@ export function AddHoldingModal({
                         onClick={() => {
                           setSelectedSymbol(item.symbol);
                           setSelectedMeta(item);
+                          setCustomAvgInput(null);
                         }}
-                        className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition ${isActive
+                        className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition ${
+                          isActive
                             ? isLight
                               ? 'border-emerald-500 bg-emerald-50 text-slate-900'
                               : 'border-emerald-500/70 bg-emerald-950/40 text-zinc-50'
                             : isLight
                               ? 'border-transparent bg-white text-slate-800 hover:border-slate-200'
                               : 'border-transparent bg-zinc-950/70 text-zinc-200 hover:border-zinc-700'
-                          }`}
+                        }`}
                       >
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
@@ -521,33 +573,37 @@ export function AddHoldingModal({
                               {item.symbol}
                             </span>
                             <span
-                              className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${isLight
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                isLight
                                   ? 'bg-slate-200 text-slate-700'
                                   : 'bg-zinc-800 text-zinc-300'
-                                }`}
+                              }`}
                             >
                               {item.market}
                             </span>
                             <span
-                              className={`rounded px-1.5 py-0.5 font-mono text-[9px] uppercase ${isLight
+                              className={`rounded px-1.5 py-0.5 font-mono text-[9px] uppercase ${
+                                isLight
                                   ? 'bg-sky-100 text-sky-700'
                                   : 'bg-sky-500/20 text-sky-300'
-                                }`}
+                              }`}
                             >
                               Live fetch
                             </span>
                           </div>
                           <p
-                            className={`truncate text-[11px] ${isLight ? 'text-slate-500' : 'text-zinc-400'
-                              }`}
+                            className={`truncate text-[11px] ${
+                              isLight ? 'text-slate-500' : 'text-zinc-400'
+                            }`}
                           >
                             {item.name}
                           </p>
                         </div>
 
                         <span
-                          className={`shrink-0 text-[10px] font-medium ${isLight ? 'text-slate-500' : 'text-zinc-400'
-                            }`}
+                          className={`shrink-0 text-[10px] font-medium ${
+                            isLight ? 'text-slate-500' : 'text-zinc-400'
+                          }`}
                         >
                           {item.exchange || item.quoteType}
                         </span>
@@ -560,15 +616,17 @@ export function AddHoldingModal({
 
             {deleteTarget && (
               <div
-                className={`space-y-2 rounded-xl border p-3 ${isLight
+                className={`space-y-2 rounded-xl border p-3 ${
+                  isLight
                     ? 'border-rose-300 bg-rose-50/80'
                     : 'border-rose-500/40 bg-rose-950/30'
-                  }`}
+                }`}
               >
                 <div className="flex items-center justify-between gap-2">
                   <span
-                    className={`text-xs font-semibold ${isLight ? 'text-rose-800' : 'text-rose-200'
-                      }`}
+                    className={`text-xs font-semibold ${
+                      isLight ? 'text-rose-800' : 'text-rose-200'
+                    }`}
                   >
                     Delete <span className="font-mono">{deleteTarget}</span> from list
                   </span>
@@ -579,10 +637,11 @@ export function AddHoldingModal({
                       setDeletePassword('');
                       setDeleteFeedback(null);
                     }}
-                    className={`text-[11px] ${isLight
+                    className={`text-[11px] ${
+                      isLight
                         ? 'text-slate-600 hover:text-slate-900'
                         : 'text-zinc-400 hover:text-zinc-200'
-                      }`}
+                    }`}
                   >
                     Cancel
                   </button>
@@ -602,10 +661,11 @@ export function AddHoldingModal({
                     placeholder="Enter delete password…"
                     aria-label="Delete password"
                     autoFocus
-                    className={`w-full rounded-lg border px-3 py-1.5 text-xs focus:border-rose-500 focus:outline-none ${isLight
+                    className={`w-full rounded-lg border px-3 py-1.5 text-xs focus:border-rose-500 focus:outline-none ${
+                      isLight
                         ? 'border-rose-300 bg-white text-slate-900'
                         : 'border-rose-500/40 bg-zinc-950 text-zinc-100'
-                      }`}
+                    }`}
                   />
                   <button
                     type="button"
@@ -622,61 +682,107 @@ export function AddHoldingModal({
             {deleteFeedback && (
               <p
                 role="status"
-                className={`rounded-lg border px-3 py-1.5 text-xs ${deleteFeedback.tone === 'ok'
+                className={`rounded-lg border px-3 py-1.5 text-xs ${
+                  deleteFeedback.tone === 'ok'
                     ? isLight
                       ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
                       : 'border-emerald-500/30 bg-emerald-950/40 text-emerald-200'
                     : isLight
                       ? 'border-rose-300 bg-rose-50 text-rose-700'
                       : 'border-rose-500/40 bg-rose-950/50 text-rose-200'
-                  }`}
+                }`}
               >
                 {deleteFeedback.message}
               </p>
             )}
           </div>
 
-          {/* Quantity Input ONLY — zero manual price/yield inputs */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <label
-                htmlFor="add-holding-qty"
-                className={`text-xs font-semibold ${isLight ? 'text-slate-700' : 'text-zinc-200'
+          {/* Quantity + Average Buy Price Inputs (Real Mode Only — zero market price/yield overrides) */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <label
+                  htmlFor="add-holding-qty"
+                  className={`text-xs font-semibold ${
+                    isLight ? 'text-slate-700' : 'text-zinc-200'
                   }`}
-              >
-                {selectedMarket === 'IDX'
-                  ? 'Lots (1 lot = 100 shares)'
-                  : 'Shares'}
-              </label>
-              <span
-                className={`font-mono text-xs tabular-nums ${isLight ? 'text-slate-500' : 'text-zinc-400'
+                >
+                  {selectedMarket === 'IDX'
+                    ? 'Lots (100 sh/lot)'
+                    : 'Shares'}
+                </label>
+                <span
+                  className={`font-mono text-[11px] tabular-nums ${
+                    isLight ? 'text-slate-500' : 'text-zinc-400'
                   }`}
-              >
-                = {preview.shares.toLocaleString('id-ID')} shares
-              </span>
+                >
+                  = {preview.shares.toLocaleString('id-ID')} sh
+                </span>
+              </div>
+
+              <input
+                id="add-holding-qty"
+                type="number"
+                step="any"
+                min="0"
+                value={quantity}
+                onChange={(e) => setQuantity(e.target.value)}
+                className={`w-full rounded-lg border px-3 py-2 font-mono text-sm tabular-nums focus:border-emerald-500 focus:outline-none ${
+                  isLight
+                    ? 'border-slate-300 bg-white text-slate-900'
+                    : 'border-zinc-800 bg-zinc-900 text-zinc-100'
+                }`}
+              />
             </div>
 
-            <input
-              id="add-holding-qty"
-              type="number"
-              step="any"
-              min="0"
-              value={quantity}
-              onChange={(e) => setQuantity(e.target.value)}
-              className={`w-full rounded-lg border px-3 py-2 font-mono text-sm tabular-nums focus:border-emerald-500 focus:outline-none ${isLight
-                  ? 'border-slate-300 bg-white text-slate-900'
-                  : 'border-zinc-800 bg-zinc-900 text-zinc-100'
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <label
+                  htmlFor="add-holding-avg-buy"
+                  className={`text-xs font-semibold ${
+                    isLight ? 'text-slate-700' : 'text-zinc-200'
+                  }`}
+                >
+                  Avg Buy Price (IDR/sh)
+                </label>
+                {selectedQuote && customAvgInput !== null && (
+                  <button
+                    type="button"
+                    onClick={() => setCustomAvgInput(null)}
+                    className={`text-[11px] font-medium underline-offset-2 hover:underline ${
+                      isLight ? 'text-emerald-700' : 'text-emerald-300'
+                    }`}
+                  >
+                    Use Market
+                  </button>
+                )}
+              </div>
+
+              <input
+                id="add-holding-avg-buy"
+                type="number"
+                step="any"
+                min="0"
+                value={resolvedAvgInput}
+                onChange={(e) => setCustomAvgInput(e.target.value)}
+                placeholder="e.g. 9250"
+                className={`w-full rounded-lg border px-3 py-2 font-mono text-sm tabular-nums focus:border-emerald-500 focus:outline-none ${
+                  isLight
+                    ? 'border-slate-300 bg-white text-slate-900 placeholder:text-slate-400'
+                    : 'border-zinc-800 bg-zinc-900 text-zinc-100 placeholder:text-zinc-500'
                 }`}
-            />
+              />
+            </div>
           </div>
 
           {/* Automatic Calculation Preview */}
           {activeSymbol && (
             <div
-              className={`rounded-xl border p-3 text-xs ${isLight
+              className={`rounded-xl border p-3 text-xs ${
+                isLight
                   ? 'border-slate-200 bg-slate-50'
                   : 'border-zinc-800 bg-zinc-900/60'
-                }`}
+              }`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-mono font-bold">{activeSymbol}</span>
@@ -695,10 +801,11 @@ export function AddHoldingModal({
                   </span>
                 ) : (
                   <span
-                    className={`text-[11px] ${isLight ? 'text-sky-700' : 'text-sky-300'
-                      }`}
+                    className={`text-[11px] ${
+                      isLight ? 'text-sky-700' : 'text-sky-300'
+                    }`}
                   >
-                    Live price &amp; yield fetch automatically on add
+                    Live market price &amp; yield fetch automatically on add
                   </span>
                 )}
               </div>
@@ -707,8 +814,9 @@ export function AddHoldingModal({
                 <div className="mt-2 grid grid-cols-3 gap-2 font-mono tabular-nums">
                   <div>
                     <span
-                      className={`block font-sans text-[10px] ${isLight ? 'text-slate-500' : 'text-zinc-400'
-                        }`}
+                      className={`block font-sans text-[10px] ${
+                        isLight ? 'text-slate-500' : 'text-zinc-400'
+                      }`}
                     >
                       Est. Equity
                     </span>
@@ -718,27 +826,45 @@ export function AddHoldingModal({
                   </div>
                   <div>
                     <span
-                      className={`block font-sans text-[10px] ${isLight ? 'text-slate-500' : 'text-zinc-400'
-                        }`}
+                      className={`block font-sans text-[10px] ${
+                        isLight ? 'text-slate-500' : 'text-zinc-400'
+                      }`}
                     >
-                      Dividend / yr
+                      Unrealized P&amp;L
                     </span>
                     <span
-                      className={`font-semibold ${isLight ? 'text-emerald-700' : 'text-emerald-300'
-                        }`}
+                      className={`font-semibold ${
+                        preview.unrealizedPnlIDR > 0
+                          ? isLight
+                            ? 'text-emerald-700'
+                            : 'text-emerald-300'
+                          : preview.unrealizedPnlIDR < 0
+                            ? isLight
+                              ? 'text-rose-600'
+                              : 'text-rose-300'
+                            : ''
+                      }`}
                     >
-                      {formatIDR(preview.annualDividendIDR, { compact: true })}
+                      {formatSignedIDR(preview.unrealizedPnlIDR, {
+                        compact: true,
+                      })}{' '}
+                      ({formatSignedPct(preview.unrealizedPnlPct)})
                     </span>
                   </div>
                   <div>
                     <span
-                      className={`block font-sans text-[10px] ${isLight ? 'text-slate-500' : 'text-zinc-400'
-                        }`}
+                      className={`block font-sans text-[10px] ${
+                        isLight ? 'text-slate-500' : 'text-zinc-400'
+                      }`}
                     >
-                      Yield Rate
+                      Dividend ({preview.yieldPct.toFixed(2)}%)
                     </span>
-                    <span className="font-semibold">
-                      {preview.yieldPct.toFixed(2)}%
+                    <span
+                      className={`font-semibold ${
+                        isLight ? 'text-emerald-700' : 'text-emerald-300'
+                      }`}
+                    >
+                      {formatIDR(preview.annualDividendIDR, { compact: true })}/yr
                     </span>
                   </div>
                 </div>
@@ -749,10 +875,11 @@ export function AddHoldingModal({
           {error && (
             <p
               role="alert"
-              className={`rounded-lg border px-3 py-2 text-xs ${isLight
+              className={`rounded-lg border px-3 py-2 text-xs ${
+                isLight
                   ? 'border-rose-300 bg-rose-50 text-rose-700'
                   : 'border-rose-500/40 bg-rose-950/50 text-rose-200'
-                }`}
+              }`}
             >
               {error}
             </p>
@@ -761,18 +888,20 @@ export function AddHoldingModal({
 
         {/* Footer */}
         <div
-          className={`flex items-center justify-end gap-2 border-t px-5 py-3.5 ${isLight
+          className={`flex items-center justify-end gap-2 border-t px-5 py-3.5 ${
+            isLight
               ? 'border-slate-200 bg-slate-50'
               : 'border-zinc-800 bg-zinc-950'
-            }`}
+          }`}
         >
           <button
             type="button"
             onClick={onClose}
-            className={`rounded-lg border px-3.5 py-2 text-xs font-medium ${isLight
+            className={`rounded-lg border px-3.5 py-2 text-xs font-medium ${
+              isLight
                 ? 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
                 : 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:border-zinc-500'
-              }`}
+            }`}
           >
             Cancel
           </button>

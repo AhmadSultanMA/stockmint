@@ -1,8 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import type { PortfolioMetrics, ThemeMode } from '@/lib/types';
-import { formatIDR } from '@/lib/yield-math';
+import type { PortfolioMetrics, SalaryBasis, ThemeMode } from '@/lib/types';
+import { formatIDR, formatSignedIDR, formatSignedPct } from '@/lib/yield-math';
 
 export interface HudBarProps {
   portfolio: PortfolioMetrics;
@@ -12,6 +12,7 @@ export interface HudBarProps {
   syncError?: string | null;
   resetCounter?: number;
   onToggleTheme: (next: ThemeMode) => void;
+  onChangeSalaryBasis: (basis: SalaryBasis) => void;
   onSyncQuotes: () => void;
   onOpenAdd: () => void;
   onOpenAddJob: () => void;
@@ -67,11 +68,14 @@ function readSavedMintedState(): SavedMintedState {
     }
     const parsed = JSON.parse(raw) as Partial<SavedMintedState>;
     const amount =
-      typeof parsed.amount === 'number' && Number.isFinite(parsed.amount) && parsed.amount >= 0
+      typeof parsed.amount === 'number' &&
+      Number.isFinite(parsed.amount) &&
+      parsed.amount >= 0
         ? parsed.amount
         : 0;
     const updatedAtMs =
-      typeof parsed.updatedAtMs === 'number' && Number.isFinite(parsed.updatedAtMs)
+      typeof parsed.updatedAtMs === 'number' &&
+      Number.isFinite(parsed.updatedAtMs)
         ? parsed.updatedAtMs
         : Date.now();
     return { amount, updatedAtMs, hasSavedRecord: true };
@@ -102,6 +106,7 @@ export function HudBar({
   syncError,
   resetCounter = 0,
   onToggleTheme,
+  onChangeSalaryBasis,
   onSyncQuotes,
   onOpenAdd,
   onOpenAddJob,
@@ -176,7 +181,9 @@ export function HudBar({
               : cappedOfflineSec >= 3600
                 ? `${(cappedOfflineSec / 3600).toFixed(1)}h away`
                 : `${Math.round(cappedOfflineSec / 60)}m away`;
-          setOfflineNote(`+${formatIDR(offlineEarned, { compact: true })} (${label})`);
+          setOfflineNote(
+            `+${formatIDR(offlineEarned, { compact: true })} (${label})`
+          );
         }
       }
 
@@ -213,6 +220,8 @@ export function HudBar({
   const isMinting = portfolio.totalPerSecondIDR > 0;
   const isLight = theme === 'light';
   const totalEntities = portfolio.machineCount + portfolio.jobCount;
+  const pnlPositive = portfolio.totalUnrealizedPnlIDR > 0.005;
+  const pnlNegative = portfolio.totalUnrealizedPnlIDR < -0.005;
 
   return (
     <header
@@ -236,7 +245,9 @@ export function HudBar({
                   : 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
               }`}
             >
-              <span className="font-mono text-sm font-bold tracking-tight">SM</span>
+              <span className="font-mono text-sm font-bold tracking-tight">
+                SM
+              </span>
             </div>
             <div>
               <div className="flex items-center gap-2">
@@ -283,7 +294,9 @@ export function HudBar({
             <button
               type="button"
               onClick={() => onToggleTheme(isLight ? 'dark' : 'light')}
-              aria-label={isLight ? 'Switch to dark theme' : 'Switch to light theme'}
+              aria-label={
+                isLight ? 'Switch to dark theme' : 'Switch to light theme'
+              }
               title={isLight ? 'Switch to dark mode' : 'Switch to light mode'}
               className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition focus:outline-none focus:ring-2 focus:ring-emerald-500/50 ${
                 isLight
@@ -366,7 +379,7 @@ export function HudBar({
 
         {/* Metrics Telemetry Row */}
         <div
-          className={`grid grid-cols-2 gap-2 border-t pt-2.5 lg:grid-cols-4 ${
+          className={`grid grid-cols-2 gap-2 border-t pt-2.5 sm:grid-cols-3 lg:grid-cols-5 ${
             isLight ? 'border-slate-200/80' : 'border-zinc-800/80'
           }`}
         >
@@ -391,6 +404,79 @@ export function HudBar({
               }`}
             >
               {formatIDR(portfolio.totalEquityIDR)}
+            </div>
+            <div
+              className={`truncate font-mono text-[10px] tabular-nums ${
+                isLight ? 'text-slate-500' : 'text-zinc-400'
+              }`}
+            >
+              Cost: {formatIDR(portfolio.totalCostBasisIDR, { compact: true })}
+            </div>
+          </div>
+
+          {/* Total Unrealized P&L (IDR & %) */}
+          <div
+            className={`rounded-xl border px-2.5 py-1.5 sm:px-3 sm:py-2 ${
+              pnlPositive
+                ? isLight
+                  ? 'border-emerald-200 bg-emerald-50/70'
+                  : 'border-emerald-500/25 bg-zinc-900/60'
+                : pnlNegative
+                  ? isLight
+                    ? 'border-rose-200 bg-rose-50/70'
+                    : 'border-rose-500/25 bg-zinc-900/60'
+                  : isLight
+                    ? 'border-slate-200 bg-slate-50/90'
+                    : 'border-zinc-800/70 bg-zinc-900/60'
+            }`}
+          >
+            <div
+              className={`flex items-center justify-between gap-1.5 text-[10px] font-medium uppercase tracking-wider sm:text-[11px] ${
+                isLight ? 'text-slate-500' : 'text-zinc-400'
+              }`}
+            >
+              <span className="truncate">Total P&amp;L</span>
+              <span
+                className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
+                  pnlPositive
+                    ? isLight
+                      ? 'bg-emerald-100 text-emerald-700'
+                      : 'bg-emerald-500/20 text-emerald-300'
+                    : pnlNegative
+                      ? isLight
+                        ? 'bg-rose-100 text-rose-700'
+                        : 'bg-rose-500/20 text-rose-300'
+                      : isLight
+                        ? 'bg-slate-200 text-slate-600'
+                        : 'bg-zinc-800 text-zinc-400'
+                }`}
+              >
+                {formatSignedPct(portfolio.totalUnrealizedPnlPct)}
+              </span>
+            </div>
+            <div
+              className={`mt-0.5 truncate font-mono text-sm font-semibold tabular-nums sm:text-base ${
+                pnlPositive
+                  ? isLight
+                    ? 'text-emerald-700'
+                    : 'text-emerald-300'
+                  : pnlNegative
+                    ? isLight
+                      ? 'text-rose-600'
+                      : 'text-rose-300'
+                    : isLight
+                      ? 'text-slate-900'
+                      : 'text-zinc-50'
+              }`}
+            >
+              {formatSignedIDR(portfolio.totalUnrealizedPnlIDR)}
+            </div>
+            <div
+              className={`truncate text-[10px] ${
+                isLight ? 'text-slate-500' : 'text-zinc-400'
+              }`}
+            >
+              Market vs. Avg Buy
             </div>
           </div>
 
@@ -441,7 +527,7 @@ export function HudBar({
             </div>
           </div>
 
-          {/* Active Annual Salary (Jobs / Miners) */}
+          {/* Active Annual Salary (Jobs / Miners) with Min/Mid/Max View Switcher */}
           <div
             className={`rounded-xl border px-2.5 py-1.5 sm:px-3 sm:py-2 ${
               isLight
@@ -455,6 +541,33 @@ export function HudBar({
               }`}
             >
               <span className="truncate">Annual Salary</span>
+              <div
+                className={`inline-flex shrink-0 rounded p-0.5 font-mono text-[9px] ${
+                  isLight ? 'bg-amber-100/80' : 'bg-zinc-800/90'
+                }`}
+                role="group"
+                aria-label="Salary range basis"
+              >
+                {(['min', 'mid', 'max'] as const).map((b) => {
+                  const active = portfolio.salaryBasis === b;
+                  return (
+                    <button
+                      key={b}
+                      type="button"
+                      onClick={() => onChangeSalaryBasis(b)}
+                      className={`rounded px-1 py-0.5 uppercase transition ${
+                        active
+                          ? 'bg-amber-500 font-bold text-zinc-950'
+                          : isLight
+                            ? 'text-amber-800/75 hover:text-amber-950'
+                            : 'text-zinc-400 hover:text-zinc-100'
+                      }`}
+                    >
+                      {b}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
             <div
               className={`mt-0.5 truncate font-mono text-sm font-semibold tabular-nums sm:text-base ${
@@ -481,7 +594,7 @@ export function HudBar({
 
           {/* Combined Live Accumulating IDR/s Counter */}
           <div
-            className={`rounded-xl border px-2.5 py-1.5 sm:px-3 sm:py-2 ${
+            className={`col-span-2 rounded-xl border px-2.5 py-1.5 sm:col-span-2 sm:px-3 sm:py-2 lg:col-span-1 ${
               isLight
                 ? 'border-emerald-300/80 bg-emerald-50/90'
                 : 'border-emerald-500/25 bg-emerald-950/25'

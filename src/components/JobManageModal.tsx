@@ -2,13 +2,15 @@
 
 import { useEffect, useState } from 'react';
 import type { UpdateJobInput } from '@/lib/storage';
-import type { JobMetrics, ThemeMode } from '@/lib/types';
+import type { JobMetrics, SalaryBasis, ThemeMode } from '@/lib/types';
 import { formatIDR } from '@/lib/yield-math';
 
 export interface JobManageModalProps {
   metric: JobMetrics;
+  salaryBasis: SalaryBasis;
   theme: ThemeMode;
   onClose: () => void;
+  onChangeSalaryBasis: (basis: SalaryBasis) => void;
   onUpdateJob: (jobId: string, patch: UpdateJobInput) => void;
   onResetPosition: (jobId: string) => void;
   onDeleteJob: (jobId: string) => void;
@@ -16,8 +18,10 @@ export interface JobManageModalProps {
 
 export function JobManageModal({
   metric,
+  salaryBasis,
   theme,
   onClose,
+  onChangeSalaryBasis,
   onUpdateJob,
   onResetPosition,
   onDeleteJob,
@@ -26,8 +30,11 @@ export function JobManageModal({
   const isLight = theme === 'light';
 
   const [titleInput, setTitleInput] = useState<string>(() => job.title);
-  const [salaryInput, setSalaryInput] = useState<string>(() =>
-    String(job.monthlySalaryIDR)
+  const [minSalaryInput, setMinSalaryInput] = useState<string>(() =>
+    String(job.minSalaryIDR)
+  );
+  const [maxSalaryInput, setMaxSalaryInput] = useState<string>(() =>
+    String(job.maxSalaryIDR)
   );
   const [validationNote, setValidationNote] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -53,19 +60,33 @@ export function JobManageModal({
     onUpdateJob(job.id, { title: trimmed });
   };
 
-  const applyMonthlySalary = (raw: string) => {
-    setSalaryInput(raw);
-    if (!raw.trim()) {
-      setValidationNote('Enter a valid non-negative monthly salary.');
+  const applySalaryRange = (nextMinRaw: string, nextMaxRaw: string) => {
+    setMinSalaryInput(nextMinRaw);
+    setMaxSalaryInput(nextMaxRaw);
+
+    if (!nextMinRaw.trim() || !nextMaxRaw.trim()) {
+      setValidationNote('Enter valid non-negative min and max monthly salaries.');
       return;
     }
-    const val = Number(raw);
-    if (!Number.isFinite(val) || val < 0) {
-      setValidationNote('Salary must be a non-negative number.');
+    const minVal = Number(nextMinRaw);
+    const maxVal = Number(nextMaxRaw);
+    if (
+      !Number.isFinite(minVal) ||
+      minVal < 0 ||
+      !Number.isFinite(maxVal) ||
+      maxVal < 0
+    ) {
+      setValidationNote('Salary range values must be non-negative numbers.');
+      return;
+    }
+    if (maxVal < minVal) {
+      setValidationNote(
+        'Maximum monthly salary must be greater than or equal to minimum salary.'
+      );
       return;
     }
     setValidationNote(null);
-    onUpdateJob(job.id, { monthlySalaryIDR: val });
+    onUpdateJob(job.id, { minSalaryIDR: minVal, maxSalaryIDR: maxVal });
   };
 
   return (
@@ -99,13 +120,13 @@ export function JobManageModal({
                 {job.title}
               </h2>
               <span
-                className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold uppercase ${
+                className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${
                   isLight
-                    ? 'border-amber-500/40 bg-amber-100 text-amber-800'
-                    : 'border-amber-500/40 bg-amber-500/20 text-amber-200'
+                    ? 'bg-amber-100 text-amber-800'
+                    : 'bg-amber-500/20 text-amber-200'
                 }`}
               >
-                3D Rock Miner
+                3D MINER
               </span>
             </div>
             <p
@@ -133,14 +154,49 @@ export function JobManageModal({
 
         {/* Body */}
         <div className="max-h-[75dvh] space-y-4 overflow-y-auto px-5 py-4">
-          {/* Live Miner Output Telemetry */}
+          {/* Live Miner Output Telemetry + Salary View Basis */}
           <div
-            className={`rounded-xl border p-3.5 ${
+            className={`space-y-2.5 rounded-xl border p-3.5 ${
               isLight
                 ? 'border-amber-200 bg-amber-50/70'
                 : 'border-amber-500/25 bg-zinc-900/60'
             }`}
           >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span
+                className={`text-xs font-semibold ${
+                  isLight ? 'text-amber-900' : 'text-amber-200'
+                }`}
+              >
+                Salary Drip Basis
+              </span>
+              <div
+                className="inline-flex rounded-lg border p-0.5 text-[11px]"
+                role="group"
+                aria-label="Salary calculation basis"
+              >
+                {(['min', 'mid', 'max'] as const).map((b) => {
+                  const active = salaryBasis === b;
+                  return (
+                    <button
+                      key={b}
+                      type="button"
+                      onClick={() => onChangeSalaryBasis(b)}
+                      className={`rounded-md px-2 py-0.5 font-mono uppercase transition ${
+                        active
+                          ? 'bg-amber-500 font-semibold text-zinc-950'
+                          : isLight
+                            ? 'text-slate-600 hover:text-slate-900'
+                            : 'text-zinc-400 hover:text-zinc-100'
+                      }`}
+                    >
+                      {b}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="grid grid-cols-3 gap-2 font-mono text-xs tabular-nums">
               <div>
                 <span
@@ -148,7 +204,7 @@ export function JobManageModal({
                     isLight ? 'text-slate-500' : 'text-zinc-400'
                   }`}
                 >
-                  Monthly Salary
+                  Active Monthly ({salaryBasis.toUpperCase()})
                 </span>
                 <span className="text-sm font-semibold">
                   {formatIDR(metric.monthlySalaryIDR, { compact: true })}
@@ -190,6 +246,16 @@ export function JobManageModal({
                 </span>
               </div>
             </div>
+
+            <div
+              className={`font-mono text-[11px] tabular-nums ${
+                isLight ? 'text-slate-600' : 'text-zinc-400'
+              }`}
+            >
+              Range: {formatIDR(metric.minSalaryIDR, { compact: true })} –{' '}
+              {formatIDR(metric.maxSalaryIDR, { compact: true })}/mo (Mid:{' '}
+              {formatIDR(metric.midSalaryIDR, { compact: true })})
+            </div>
           </div>
 
           {/* Editable Title */}
@@ -216,29 +282,59 @@ export function JobManageModal({
             />
           </div>
 
-          {/* Editable Fixed Monthly Salary */}
-          <div className="space-y-1.5">
-            <label
-              htmlFor={`manage-job-salary-${job.id}`}
-              className={`block text-xs font-semibold ${
-                isLight ? 'text-slate-700' : 'text-zinc-200'
-              }`}
-            >
-              Monthly Salary (IDR)
-            </label>
-            <input
-              id={`manage-job-salary-${job.id}`}
-              type="number"
-              min="0"
-              step="100000"
-              value={salaryInput}
-              onChange={(e) => applyMonthlySalary(e.target.value)}
-              className={`w-full rounded-lg border px-3 py-2 font-mono text-sm tabular-nums focus:border-amber-500 focus:outline-none ${
-                isLight
-                  ? 'border-slate-300 bg-white text-slate-900'
-                  : 'border-zinc-800 bg-zinc-950 text-zinc-100'
-              }`}
-            />
+          {/* Editable Monthly Salary Range */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <label
+                htmlFor={`manage-job-min-salary-${job.id}`}
+                className={`block text-xs font-semibold ${
+                  isLight ? 'text-slate-700' : 'text-zinc-200'
+                }`}
+              >
+                Min Monthly Salary (IDR)
+              </label>
+              <input
+                id={`manage-job-min-salary-${job.id}`}
+                type="number"
+                min="0"
+                step="100000"
+                value={minSalaryInput}
+                onChange={(e) =>
+                  applySalaryRange(e.target.value, maxSalaryInput)
+                }
+                className={`w-full rounded-lg border px-3 py-2 font-mono text-sm tabular-nums focus:border-amber-500 focus:outline-none ${
+                  isLight
+                    ? 'border-slate-300 bg-white text-slate-900'
+                    : 'border-zinc-800 bg-zinc-950 text-zinc-100'
+                }`}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor={`manage-job-max-salary-${job.id}`}
+                className={`block text-xs font-semibold ${
+                  isLight ? 'text-slate-700' : 'text-zinc-200'
+                }`}
+              >
+                Max Monthly Salary (IDR)
+              </label>
+              <input
+                id={`manage-job-max-salary-${job.id}`}
+                type="number"
+                min="0"
+                step="100000"
+                value={maxSalaryInput}
+                onChange={(e) =>
+                  applySalaryRange(minSalaryInput, e.target.value)
+                }
+                className={`w-full rounded-lg border px-3 py-2 font-mono text-sm tabular-nums focus:border-amber-500 focus:outline-none ${
+                  isLight
+                    ? 'border-slate-300 bg-white text-slate-900'
+                    : 'border-zinc-800 bg-zinc-950 text-zinc-100'
+                }`}
+              />
+            </div>
           </div>
 
           {/* 3D Floor Coordinates Readout & Reset */}
@@ -315,7 +411,7 @@ export function JobManageModal({
                   : 'border-rose-500/30 bg-rose-950/30 text-rose-300 hover:bg-rose-950/60'
               }`}
             >
-              Delete Miner
+              Delete Job
             </button>
           ) : (
             <div className="flex items-center gap-1.5">
