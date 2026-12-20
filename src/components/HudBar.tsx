@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { StockMintLogo } from './StockMintLogo';
 import type { PortfolioMetrics, ThemeMode } from '@/lib/types';
 import { formatIDR, formatSignedIDR, formatSignedPct } from '@/lib/yield-math';
 
@@ -236,17 +237,7 @@ export function HudBar({
         <div className="flex flex-wrap items-center justify-between gap-3">
           {/* Brand & Factory Tier Status */}
           <div className="flex items-center gap-3">
-            <div
-              className={`flex h-9 w-9 items-center justify-center rounded-xl border shadow-inner ${
-                isLight
-                  ? 'border-emerald-600/25 bg-emerald-500/10 text-emerald-700'
-                  : 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
-              }`}
-            >
-              <span className="font-mono text-sm font-bold tracking-tight">
-                SM
-              </span>
-            </div>
+            <StockMintLogo className="h-10 w-10 shrink-0 drop-shadow-[0_2px_8px_rgba(16,185,129,0.32)] transition-transform duration-200 hover:scale-105" />
             <div>
               <div className="flex items-center gap-2">
                 <h1
