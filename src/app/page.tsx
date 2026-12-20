@@ -108,7 +108,7 @@ export default function HomePage() {
     () =>
       selectedEntity?.kind === 'holding'
         ? portfolio.holdings.find((m) => m.holding.id === selectedEntity.id) ??
-          null
+        null
         : null,
     [portfolio.holdings, selectedEntity]
   );
@@ -125,7 +125,7 @@ export default function HomePage() {
     () =>
       managingHoldingId
         ? portfolio.holdings.find((m) => m.holding.id === managingHoldingId) ??
-          null
+        null
         : null,
     [portfolio.holdings, managingHoldingId]
   );
@@ -487,9 +487,8 @@ export default function HomePage() {
 
   return (
     <main
-      className={`relative h-dvh w-screen overflow-hidden select-none transition-colors ${
-        isLight ? 'bg-slate-100' : 'bg-zinc-950'
-      }`}
+      className={`relative h-dvh w-screen overflow-hidden select-none transition-colors ${isLight ? 'bg-slate-100' : 'bg-zinc-950'
+        }`}
     >
       {/* Top Telemetry HUD */}
       <HudBar
@@ -523,17 +522,15 @@ export default function HomePage() {
       {hydrated && isFloorEmpty && !isDrawerOpen && (
         <div className="pointer-events-none fixed inset-x-0 bottom-8 z-20 flex justify-center px-4">
           <div
-            className={`pointer-events-auto max-w-md rounded-2xl border p-5 text-center shadow-2xl backdrop-blur-md ${
-              isLight
+            className={`pointer-events-auto max-w-md rounded-2xl border p-5 text-center shadow-2xl backdrop-blur-md ${isLight
                 ? 'border-slate-200 bg-white/90 text-slate-900'
                 : 'border-zinc-800 bg-zinc-950/90 text-zinc-100'
-            }`}
+              }`}
           >
             <h2 className="text-sm font-semibold">Your 3D Floor Is Empty</h2>
             <p
-              className={`mt-1 text-xs ${
-                isLight ? 'text-slate-600' : 'text-zinc-400'
-              }`}
+              className={`mt-1 text-xs ${isLight ? 'text-slate-600' : 'text-zinc-400'
+                }`}
             >
               Add a stock holding to spawn a 3D dividend machine, or add your
               monthly salary to spawn a 3D rock-mining worker.
@@ -551,7 +548,7 @@ export default function HomePage() {
                 onClick={handleOpenAddJob}
                 className="rounded-lg bg-amber-500 px-4 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-amber-400"
               >
-                + Add Job Miner
+                + Add Job
               </button>
             </div>
           </div>
@@ -565,18 +562,16 @@ export default function HomePage() {
           className="pointer-events-none fixed inset-x-0 bottom-4 z-20 flex justify-center px-3 sm:px-4"
         >
           <div
-            className={`pointer-events-auto w-full max-w-xl rounded-2xl border px-4 py-3 shadow-2xl backdrop-blur-md ${
-              isLight
+            className={`pointer-events-auto w-full max-w-xl rounded-2xl border px-4 py-3 shadow-2xl backdrop-blur-md ${isLight
                 ? 'border-slate-200/90 bg-white/90 text-slate-900'
                 : 'border-zinc-800/90 bg-zinc-950/90 text-zinc-100'
-            }`}
+              }`}
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span
-                  className={`font-mono text-sm font-bold ${
-                    isLight ? 'text-slate-900' : 'text-zinc-50'
-                  }`}
+                  className={`font-mono text-sm font-bold ${isLight ? 'text-slate-900' : 'text-zinc-50'
+                    }`}
                 >
                   {selectedHoldingMetric.holding.ticker}
                 </span>
@@ -596,11 +591,10 @@ export default function HomePage() {
                   {selectedHoldingMetric.tier.name}
                 </span>
                 <span
-                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] uppercase ${
-                    isLight
+                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] uppercase ${isLight
                       ? 'bg-slate-200 text-slate-700'
                       : 'bg-zinc-800 text-zinc-300'
-                  }`}
+                    }`}
                 >
                   {selectedHoldingMetric.priceSource}
                 </span>
@@ -614,22 +608,20 @@ export default function HomePage() {
                     setManagingJobId(null);
                     setManagingHoldingId(selectedHoldingMetric.holding.id);
                   }}
-                  className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${
-                    isLight
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${isLight
                       ? 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200'
                       : 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-zinc-500'
-                  }`}
+                    }`}
                 >
                   Manage
                 </button>
                 <button
                   type="button"
                   onClick={() => setSelectedEntity(null)}
-                  className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${
-                    isLight
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${isLight
                       ? 'border-emerald-600/30 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
                       : 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
-                  }`}
+                    }`}
                 >
                   Overview Camera
                 </button>
@@ -639,31 +631,27 @@ export default function HomePage() {
             <div className="mt-2 grid grid-cols-2 gap-2 font-mono text-xs tabular-nums sm:grid-cols-4">
               <div>
                 <span
-                  className={`block font-sans text-[10px] ${
-                    isLight ? 'text-slate-500' : 'text-zinc-400'
-                  }`}
+                  className={`block font-sans text-[10px] ${isLight ? 'text-slate-500' : 'text-zinc-400'
+                    }`}
                 >
                   Position Equity
                 </span>
                 <span
-                  className={`font-semibold ${
-                    isLight ? 'text-slate-900' : 'text-zinc-100'
-                  }`}
+                  className={`font-semibold ${isLight ? 'text-slate-900' : 'text-zinc-100'
+                    }`}
                 >
                   {formatIDR(selectedHoldingMetric.equityIDR, { compact: true })}
                 </span>
               </div>
               <div>
                 <span
-                  className={`block font-sans text-[10px] ${
-                    isLight ? 'text-slate-500' : 'text-zinc-400'
-                  }`}
+                  className={`block font-sans text-[10px] ${isLight ? 'text-slate-500' : 'text-zinc-400'
+                    }`}
                 >
                   P&amp;L ({formatSignedPct(selectedHoldingMetric.unrealizedPnlPct)})
                 </span>
                 <span
-                  className={`font-semibold ${
-                    selectedHoldingMetric.unrealizedPnlIDR > 0.005
+                  className={`font-semibold ${selectedHoldingMetric.unrealizedPnlIDR > 0.005
                       ? isLight
                         ? 'text-emerald-700'
                         : 'text-emerald-300'
@@ -674,7 +662,7 @@ export default function HomePage() {
                         : isLight
                           ? 'text-slate-900'
                           : 'text-zinc-100'
-                  }`}
+                    }`}
                 >
                   {formatSignedIDR(selectedHoldingMetric.unrealizedPnlIDR, {
                     compact: true,
@@ -683,16 +671,14 @@ export default function HomePage() {
               </div>
               <div>
                 <span
-                  className={`block font-sans text-[10px] ${
-                    isLight ? 'text-slate-500' : 'text-zinc-400'
-                  }`}
+                  className={`block font-sans text-[10px] ${isLight ? 'text-slate-500' : 'text-zinc-400'
+                    }`}
                 >
                   Yield ({selectedHoldingMetric.effectiveYieldPct.toFixed(2)}%)
                 </span>
                 <span
-                  className={`font-semibold ${
-                    isLight ? 'text-emerald-700' : 'text-emerald-300'
-                  }`}
+                  className={`font-semibold ${isLight ? 'text-emerald-700' : 'text-emerald-300'
+                    }`}
                 >
                   {formatIDR(selectedHoldingMetric.annualDividendIDR, {
                     compact: true,
@@ -702,16 +688,14 @@ export default function HomePage() {
               </div>
               <div>
                 <span
-                  className={`block font-sans text-[10px] ${
-                    isLight ? 'text-slate-500' : 'text-zinc-400'
-                  }`}
+                  className={`block font-sans text-[10px] ${isLight ? 'text-slate-500' : 'text-zinc-400'
+                    }`}
                 >
                   Mint Rate
                 </span>
                 <span
-                  className={`font-semibold ${
-                    isLight ? 'text-emerald-700' : 'text-emerald-200'
-                  }`}
+                  className={`font-semibold ${isLight ? 'text-emerald-700' : 'text-emerald-200'
+                    }`}
                 >
                   +{formatIDR(selectedHoldingMetric.perSecondIDR, {
                     decimals: selectedHoldingMetric.perSecondIDR < 0.01 ? 4 : 2,
@@ -723,9 +707,8 @@ export default function HomePage() {
 
             <div className="mt-2.5">
               <div
-                className={`flex flex-wrap items-center justify-between gap-1 text-[10px] ${
-                  isLight ? 'text-slate-500' : 'text-zinc-400'
-                }`}
+                className={`flex flex-wrap items-center justify-between gap-1 text-[10px] ${isLight ? 'text-slate-500' : 'text-zinc-400'
+                  }`}
               >
                 <span>
                   {selectedHoldingMetric.shares.toLocaleString('id-ID')} sh ·
@@ -735,17 +718,15 @@ export default function HomePage() {
                 <span>
                   {selectedProgress.next
                     ? `${formatIDR(selectedProgress.remainingIDR, {
-                        compact: true,
-                      })} to Lv.${selectedProgress.next.level} ${
-                        selectedProgress.next.name
-                      }`
+                      compact: true,
+                    })} to Lv.${selectedProgress.next.level} ${selectedProgress.next.name
+                    }`
                     : 'Max Tier Reached'}
                 </span>
               </div>
               <div
-                className={`mt-1 h-1.5 w-full overflow-hidden rounded-full ${
-                  isLight ? 'bg-slate-200' : 'bg-zinc-800'
-                }`}
+                className={`mt-1 h-1.5 w-full overflow-hidden rounded-full ${isLight ? 'bg-slate-200' : 'bg-zinc-800'
+                  }`}
               >
                 <div
                   className="h-full rounded-full transition-all duration-300"
@@ -767,18 +748,16 @@ export default function HomePage() {
           className="pointer-events-none fixed inset-x-0 bottom-4 z-20 flex justify-center px-3 sm:px-4"
         >
           <div
-            className={`pointer-events-auto w-full max-w-lg rounded-2xl border px-4 py-3 shadow-2xl backdrop-blur-md ${
-              isLight
+            className={`pointer-events-auto w-full max-w-lg rounded-2xl border px-4 py-3 shadow-2xl backdrop-blur-md ${isLight
                 ? 'border-slate-200/90 bg-white/90 text-slate-900'
                 : 'border-zinc-800/90 bg-zinc-950/90 text-zinc-100'
-            }`}
+              }`}
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span
-                  className={`text-sm font-bold ${
-                    isLight ? 'text-slate-900' : 'text-zinc-50'
-                  }`}
+                  className={`text-sm font-bold ${isLight ? 'text-slate-900' : 'text-zinc-50'
+                    }`}
                 >
                   {selectedJobMetric.job.title}
                 </span>
@@ -792,22 +771,20 @@ export default function HomePage() {
                     setManagingHoldingId(null);
                     setManagingJobId(selectedJobMetric.job.id);
                   }}
-                  className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${
-                    isLight
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${isLight
                       ? 'border-slate-300 bg-slate-100 text-slate-800 hover:bg-slate-200'
                       : 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:border-zinc-500'
-                  }`}
+                    }`}
                 >
                   Manage
                 </button>
                 <button
                   type="button"
                   onClick={() => setSelectedEntity(null)}
-                  className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${
-                    isLight
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-medium ${isLight
                       ? 'border-amber-600/30 bg-amber-50 text-amber-800 hover:bg-amber-100'
                       : 'border-amber-500/40 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
-                  }`}
+                    }`}
                 >
                   Overview Camera
                 </button>
@@ -817,16 +794,14 @@ export default function HomePage() {
             <div className="mt-2 grid grid-cols-3 gap-2 font-mono text-xs tabular-nums">
               <div>
                 <span
-                  className={`block font-sans text-[10px] ${
-                    isLight ? 'text-slate-500' : 'text-zinc-400'
-                  }`}
+                  className={`block font-sans text-[10px] ${isLight ? 'text-slate-500' : 'text-zinc-400'
+                    }`}
                 >
                   Monthly Salary
                 </span>
                 <span
-                  className={`font-semibold ${
-                    isLight ? 'text-slate-900' : 'text-zinc-100'
-                  }`}
+                  className={`font-semibold ${isLight ? 'text-slate-900' : 'text-zinc-100'
+                    }`}
                 >
                   {formatIDR(selectedJobMetric.monthlySalaryIDR, {
                     compact: true,
@@ -835,16 +810,14 @@ export default function HomePage() {
               </div>
               <div>
                 <span
-                  className={`block font-sans text-[10px] ${
-                    isLight ? 'text-slate-500' : 'text-zinc-400'
-                  }`}
+                  className={`block font-sans text-[10px] ${isLight ? 'text-slate-500' : 'text-zinc-400'
+                    }`}
                 >
                   Annual Salary
                 </span>
                 <span
-                  className={`font-semibold ${
-                    isLight ? 'text-amber-700' : 'text-amber-300'
-                  }`}
+                  className={`font-semibold ${isLight ? 'text-amber-700' : 'text-amber-300'
+                    }`}
                 >
                   {formatIDR(selectedJobMetric.annualSalaryIDR, {
                     compact: true,
@@ -854,16 +827,14 @@ export default function HomePage() {
               </div>
               <div>
                 <span
-                  className={`block font-sans text-[10px] ${
-                    isLight ? 'text-slate-500' : 'text-zinc-400'
-                  }`}
+                  className={`block font-sans text-[10px] ${isLight ? 'text-slate-500' : 'text-zinc-400'
+                    }`}
                 >
                   Mining Drip
                 </span>
                 <span
-                  className={`font-semibold ${
-                    isLight ? 'text-amber-700' : 'text-amber-200'
-                  }`}
+                  className={`font-semibold ${isLight ? 'text-amber-700' : 'text-amber-200'
+                    }`}
                 >
                   +{formatIDR(selectedJobMetric.perSecondIDR, {
                     decimals: selectedJobMetric.perSecondIDR < 0.01 ? 4 : 2,
@@ -874,9 +845,8 @@ export default function HomePage() {
             </div>
 
             <div
-              className={`mt-2 flex items-center justify-end text-[11px] ${
-                isLight ? 'text-slate-500' : 'text-zinc-400'
-              }`}
+              className={`mt-2 flex items-center justify-end text-[11px] ${isLight ? 'text-slate-500' : 'text-zinc-400'
+                }`}
             >
               <span>Drag miner across 3D floor to reposition</span>
             </div>
