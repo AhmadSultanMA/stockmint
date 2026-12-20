@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import type { PortfolioMetrics, SalaryBasis, ThemeMode } from '@/lib/types';
+import type { PortfolioMetrics, ThemeMode } from '@/lib/types';
 import { formatIDR, formatSignedIDR, formatSignedPct } from '@/lib/yield-math';
 
 export interface HudBarProps {
@@ -12,7 +12,6 @@ export interface HudBarProps {
   syncError?: string | null;
   resetCounter?: number;
   onToggleTheme: (next: ThemeMode) => void;
-  onChangeSalaryBasis: (basis: SalaryBasis) => void;
   onSyncQuotes: () => void;
   onOpenAdd: () => void;
   onOpenAddJob: () => void;
@@ -106,7 +105,6 @@ export function HudBar({
   syncError,
   resetCounter = 0,
   onToggleTheme,
-  onChangeSalaryBasis,
   onSyncQuotes,
   onOpenAdd,
   onOpenAddJob,
@@ -527,7 +525,7 @@ export function HudBar({
             </div>
           </div>
 
-          {/* Active Annual Salary (Jobs / Miners) with Min/Mid/Max View Switcher */}
+          {/* Active Annual Salary (Jobs / Miners) */}
           <div
             className={`rounded-xl border px-2.5 py-1.5 sm:px-3 sm:py-2 ${
               isLight
@@ -541,33 +539,6 @@ export function HudBar({
               }`}
             >
               <span className="truncate">Annual Salary</span>
-              <div
-                className={`inline-flex shrink-0 rounded p-0.5 font-mono text-[9px] ${
-                  isLight ? 'bg-amber-100/80' : 'bg-zinc-800/90'
-                }`}
-                role="group"
-                aria-label="Salary range basis"
-              >
-                {(['min', 'mid', 'max'] as const).map((b) => {
-                  const active = portfolio.salaryBasis === b;
-                  return (
-                    <button
-                      key={b}
-                      type="button"
-                      onClick={() => onChangeSalaryBasis(b)}
-                      className={`rounded px-1 py-0.5 uppercase transition ${
-                        active
-                          ? 'bg-amber-500 font-bold text-zinc-950'
-                          : isLight
-                            ? 'text-amber-800/75 hover:text-amber-950'
-                            : 'text-zinc-400 hover:text-zinc-100'
-                      }`}
-                    >
-                      {b}
-                    </button>
-                  );
-                })}
-              </div>
             </div>
             <div
               className={`mt-0.5 truncate font-mono text-sm font-semibold tabular-nums sm:text-base ${

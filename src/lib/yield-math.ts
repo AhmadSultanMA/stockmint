@@ -11,7 +11,6 @@ import {
   type Market,
   type PortfolioMetrics,
   type QuoteSource,
-  type SalaryBasis,
 } from './types';
 
 function toNonNegativeFinite(value: number | undefined | null): number | null {
@@ -80,60 +79,18 @@ export function calculateWeightedAvgBuyPrice(
 
 export interface CalculationOptions {
   jobs?: readonly Job[];
-  salaryBasis?: SalaryBasis;
 }
 
 /**
- * Resolves monthly salary from `[minSalaryIDR, maxSalaryIDR]` for the active view basis.
+ * Calculates monthly, annual, and per-second IDR drip for a job's fixed monthly salary.
  */
-export function resolveMonthlySalaryByBasis(
-  job: Pick<Job, 'minSalaryIDR' | 'maxSalaryIDR'>,
-  basis: SalaryBasis = 'mid'
-): {
-  minSalaryIDR: number;
-  maxSalaryIDR: number;
-  midSalaryIDR: number;
-  monthlySalaryIDR: number;
-} {
-  const rawMin = toNonNegativeFinite(job.minSalaryIDR) ?? 0;
-  const rawMax = toNonNegativeFinite(job.maxSalaryIDR) ?? rawMin;
-  const minSalaryIDR = Math.min(rawMin, rawMax);
-  const maxSalaryIDR = Math.max(rawMin, rawMax);
-  const midSalaryIDR = (minSalaryIDR + maxSalaryIDR) / 2;
-
-  const monthlySalaryIDR =
-    basis === 'min'
-      ? minSalaryIDR
-      : basis === 'max'
-        ? maxSalaryIDR
-        : midSalaryIDR;
-
-  return {
-    minSalaryIDR,
-    maxSalaryIDR,
-    midSalaryIDR,
-    monthlySalaryIDR,
-  };
-}
-
-/**
- * Calculates monthly, annual, and per-second IDR drip for a job's salary range.
- */
-export function calculateJobMetrics(
-  job: Job,
-  basis: SalaryBasis = 'mid'
-): JobMetrics {
-  const { minSalaryIDR, maxSalaryIDR, midSalaryIDR, monthlySalaryIDR } =
-    resolveMonthlySalaryByBasis(job, basis);
+export function calculateJobMetrics(job: Job): JobMetrics {
+  const monthlySalaryIDR = toNonNegativeFinite(job.monthlySalaryIDR) ?? 0;
   const annualSalaryIDR = monthlySalaryIDR * MONTHS_PER_YEAR;
   const perSecondIDR = annualSalaryIDR / SECONDS_PER_YEAR;
 
   return {
     job,
-    basis,
-    minSalaryIDR,
-    maxSalaryIDR,
-    midSalaryIDR,
     monthlySalaryIDR,
     annualSalaryIDR,
     perSecondIDR,
@@ -207,7 +164,6 @@ export function calculatePortfolioMetrics(
   quotesBySymbol: Readonly<Record<string, DailyQuoteDTO | undefined>>,
   options?: CalculationOptions
 ): PortfolioMetrics {
-  const salaryBasis: SalaryBasis = options?.salaryBasis ?? 'mid';
   const holdingMetrics: HoldingMetrics[] = [];
   let totalEquityIDR = 0;
   let totalCostBasisIDR = 0;
@@ -245,17 +201,13 @@ export function calculatePortfolioMetrics(
 
   const jobsInput = options?.jobs ?? [];
   const jobMetrics: JobMetrics[] = [];
-  let totalMinMonthlySalaryIDR = 0;
-  let totalMaxMonthlySalaryIDR = 0;
   let totalMonthlySalaryIDR = 0;
   let totalAnnualSalaryIDR = 0;
   let salaryPerSecondIDR = 0;
 
   for (const job of jobsInput) {
-    const jm = calculateJobMetrics(job, salaryBasis);
+    const jm = calculateJobMetrics(job);
     jobMetrics.push(jm);
-    totalMinMonthlySalaryIDR += jm.minSalaryIDR;
-    totalMaxMonthlySalaryIDR += jm.maxSalaryIDR;
     totalMonthlySalaryIDR += jm.monthlySalaryIDR;
     totalAnnualSalaryIDR += jm.annualSalaryIDR;
     salaryPerSecondIDR += jm.perSecondIDR;
@@ -267,15 +219,12 @@ export function calculatePortfolioMetrics(
   return {
     holdings: holdingMetrics,
     jobs: jobMetrics,
-    salaryBasis,
     totalEquityIDR,
     totalCostBasisIDR,
     totalUnrealizedPnlIDR,
     totalUnrealizedPnlPct,
     totalAnnualDividendIDR,
     dividendPerSecondIDR,
-    totalMinMonthlySalaryIDR,
-    totalMaxMonthlySalaryIDR,
     totalMonthlySalaryIDR,
     totalAnnualSalaryIDR,
     salaryPerSecondIDR,

@@ -21,7 +21,6 @@ import {
   mergeQuotesCache,
   removeQuoteFromCache,
   resetStorage,
-  setSalaryBasisPreference,
   setThemePreference,
   updateHolding,
   updateHoldingPosition,
@@ -36,7 +35,6 @@ import type {
   DailyQuoteDTO,
   LocalStorageState,
   Position3D,
-  SalaryBasis,
   ThemeMode,
 } from '@/lib/types';
 import {
@@ -98,15 +96,12 @@ export default function HomePage() {
     return () => window.clearTimeout(timer);
   }, []);
 
-  const salaryBasis: SalaryBasis = state.salaryBasis ?? 'mid';
-
   const portfolio = useMemo(
     () =>
       calculatePortfolioMetrics(state.holdings, state.quotesCache, {
         jobs: state.jobs,
-        salaryBasis,
       }),
-    [state.holdings, state.quotesCache, state.jobs, salaryBasis]
+    [state.holdings, state.quotesCache, state.jobs]
   );
 
   const selectedHoldingMetric = useMemo(
@@ -270,10 +265,6 @@ export default function HomePage() {
 
   const handleToggleTheme = (nextTheme: ThemeMode) => {
     setState(setThemePreference(nextTheme));
-  };
-
-  const handleChangeSalaryBasis = (basis: SalaryBasis) => {
-    setState(setSalaryBasisPreference(basis));
   };
 
   const loadCatalog = useCallback(async () => {
@@ -509,7 +500,6 @@ export default function HomePage() {
         syncError={syncError}
         resetCounter={resetCounter}
         onToggleTheme={handleToggleTheme}
-        onChangeSalaryBasis={handleChangeSalaryBasis}
         onSyncQuotes={handleManualSync}
         onOpenAdd={handleOpenAdd}
         onOpenAddJob={handleOpenAddJob}
@@ -546,7 +536,7 @@ export default function HomePage() {
               }`}
             >
               Add a stock holding to spawn a 3D dividend machine, or add your
-              monthly salary range to spawn a 3D rock-mining worker.
+              monthly salary to spawn a 3D rock-mining worker.
             </p>
             <div className="mt-3.5 flex flex-wrap justify-center gap-2">
               <button
@@ -792,15 +782,6 @@ export default function HomePage() {
                 >
                   {selectedJobMetric.job.title}
                 </span>
-                <span
-                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${
-                    isLight
-                      ? 'bg-amber-100 text-amber-800'
-                      : 'bg-amber-500/20 text-amber-200'
-                  }`}
-                >
-                  {selectedJobMetric.basis} basis
-                </span>
               </div>
 
               <div className="flex items-center gap-1.5">
@@ -840,7 +821,7 @@ export default function HomePage() {
                     isLight ? 'text-slate-500' : 'text-zinc-400'
                   }`}
                 >
-                  Monthly ({selectedJobMetric.basis.toUpperCase()})
+                  Monthly Salary
                 </span>
                 <span
                   className={`font-semibold ${
@@ -893,14 +874,10 @@ export default function HomePage() {
             </div>
 
             <div
-              className={`mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] ${
+              className={`mt-2 flex items-center justify-end text-[11px] ${
                 isLight ? 'text-slate-500' : 'text-zinc-400'
               }`}
             >
-              <span className="font-mono tabular-nums">
-                Range: {formatIDR(selectedJobMetric.minSalaryIDR, { compact: true })}{' '}
-                – {formatIDR(selectedJobMetric.maxSalaryIDR, { compact: true })}/mo
-              </span>
               <span>Drag miner across 3D floor to reposition</span>
             </div>
           </div>
@@ -926,10 +903,8 @@ export default function HomePage() {
         <JobManageModal
           key={managedJobMetric.job.id}
           metric={managedJobMetric}
-          salaryBasis={salaryBasis}
           theme={theme}
           onClose={() => setManagingJobId(null)}
-          onChangeSalaryBasis={handleChangeSalaryBasis}
           onUpdateJob={handleUpdateJob}
           onResetPosition={(id) => handleUpdateJobPosition(id, null)}
           onDeleteJob={handleDeleteJob}

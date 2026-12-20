@@ -368,7 +368,7 @@ export function HoldingsDrawer({
                     isLight ? 'text-slate-600' : 'text-zinc-400'
                   }`}
                 >
-                  No job miners yet. Add a role with a monthly IDR salary range.
+                  No job miners yet. Add a role with your monthly IDR salary.
                 </p>
               </div>
             ) : (
@@ -378,7 +378,6 @@ export function HoldingsDrawer({
                   const isSelected =
                     selectedEntity?.kind === 'job' &&
                     selectedEntity.id === job.id;
-                  const hasRange = jm.minSalaryIDR !== jm.maxSalaryIDR;
 
                   return (
                     <li
@@ -416,7 +415,7 @@ export function HoldingsDrawer({
                                   : 'bg-amber-500/20 text-amber-200'
                               }`}
                             >
-                              MINER · {jm.basis.toUpperCase()}
+                              MINER
                             </span>
                           </div>
                           <p
@@ -424,9 +423,7 @@ export function HoldingsDrawer({
                               isLight ? 'text-slate-500' : 'text-zinc-400'
                             }`}
                           >
-                            {hasRange
-                              ? `${formatIDR(jm.minSalaryIDR, { compact: true })} – ${formatIDR(jm.maxSalaryIDR, { compact: true })}/mo`
-                              : `${formatIDR(jm.monthlySalaryIDR, { compact: true })}/mo`}
+                            {formatIDR(jm.monthlySalaryIDR, { compact: true })}/mo
                           </p>
                         </button>
 

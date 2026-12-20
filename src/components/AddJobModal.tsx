@@ -23,8 +23,7 @@ export function AddJobModal({
   onAddJob,
 }: AddJobModalProps) {
   const [title, setTitle] = useState('');
-  const [minSalaryInput, setMinSalaryInput] = useState('8000000');
-  const [maxSalaryInput, setMaxSalaryInput] = useState('12000000');
+  const [monthlySalaryInput, setMonthlySalaryInput] = useState('10000000');
   const [error, setError] = useState<string | null>(null);
   const isLight = theme === 'light';
 
@@ -42,23 +41,12 @@ export function AddJobModal({
   }, [isOpen, onClose]);
 
   const preview = useMemo(() => {
-    const rawMin = Number(minSalaryInput);
-    const rawMax = Number(maxSalaryInput);
-    const minSalaryIDR =
-      Number.isFinite(rawMin) && rawMin >= 0 ? rawMin : 0;
-    const maxSalaryIDR =
-      Number.isFinite(rawMax) && rawMax >= 0 ? rawMax : minSalaryIDR;
-    const midMonthlyIDR = (minSalaryIDR + maxSalaryIDR) / 2;
-    const annualIDR = midMonthlyIDR * MONTHS_PER_YEAR;
+    const raw = Number(monthlySalaryInput);
+    const monthlySalaryIDR = Number.isFinite(raw) && raw >= 0 ? raw : 0;
+    const annualIDR = monthlySalaryIDR * MONTHS_PER_YEAR;
     const perSecondIDR = annualIDR / SECONDS_PER_YEAR;
-    return {
-      minSalaryIDR,
-      maxSalaryIDR,
-      midMonthlyIDR,
-      annualIDR,
-      perSecondIDR,
-    };
-  }, [minSalaryInput, maxSalaryInput]);
+    return { monthlySalaryIDR, annualIDR, perSecondIDR };
+  }, [monthlySalaryInput]);
 
   if (!isOpen) {
     return null;
@@ -74,31 +62,18 @@ export function AddJobModal({
       return;
     }
 
-    const minVal = Number(minSalaryInput);
-    const maxVal = Number(maxSalaryInput);
-    if (!Number.isFinite(minVal) || minVal < 0) {
-      setError('Minimum monthly salary must be 0 or greater.');
-      return;
-    }
-    if (!Number.isFinite(maxVal) || maxVal <= 0) {
-      setError('Maximum monthly salary must be greater than 0.');
-      return;
-    }
-    if (maxVal < minVal) {
-      setError(
-        'Maximum monthly salary must be greater than or equal to minimum salary.'
-      );
+    const monthlyVal = Number(monthlySalaryInput);
+    if (!Number.isFinite(monthlyVal) || monthlyVal <= 0) {
+      setError('Monthly salary must be greater than 0.');
       return;
     }
 
     onAddJob({
       title: cleanedTitle,
-      minSalaryIDR: minVal,
-      maxSalaryIDR: maxVal,
+      monthlySalaryIDR: monthlyVal,
     });
     setTitle('');
-    setMinSalaryInput('8000000');
-    setMaxSalaryInput('12000000');
+    setMonthlySalaryInput('10000000');
     onClose();
   };
 
@@ -129,15 +104,13 @@ export function AddJobModal({
           }`}
         >
           <div>
-            <h2 className="text-base font-semibold tracking-tight">
-              Add Job
-            </h2>
+            <h2 className="text-base font-semibold tracking-tight">Add Job</h2>
             <p
               className={`text-xs ${
                 isLight ? 'text-slate-500' : 'text-zinc-400'
               }`}
             >
-              Spawns a 3D worker mining an ore rock node at your monthly IDR salary range
+              Spawns a 3D worker mining an ore rock node at your monthly IDR salary rate
             </p>
           </div>
           <button
@@ -181,57 +154,31 @@ export function AddJobModal({
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <label
-                htmlFor="add-job-min-salary"
-                className={`block text-xs font-semibold ${
-                  isLight ? 'text-slate-700' : 'text-zinc-200'
-                }`}
-              >
-                Min Monthly Salary (IDR)
-              </label>
-              <input
-                id="add-job-min-salary"
-                type="number"
-                min="0"
-                step="100000"
-                value={minSalaryInput}
-                onChange={(e) => setMinSalaryInput(e.target.value)}
-                className={`w-full rounded-lg border px-3 py-2 font-mono text-sm tabular-nums focus:border-amber-500 focus:outline-none ${
-                  isLight
-                    ? 'border-slate-300 bg-white text-slate-900'
-                    : 'border-zinc-800 bg-zinc-900 text-zinc-100'
-                }`}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <label
-                htmlFor="add-job-max-salary"
-                className={`block text-xs font-semibold ${
-                  isLight ? 'text-slate-700' : 'text-zinc-200'
-                }`}
-              >
-                Max Monthly Salary (IDR)
-              </label>
-              <input
-                id="add-job-max-salary"
-                type="number"
-                min="0"
-                step="100000"
-                value={maxSalaryInput}
-                onChange={(e) => setMaxSalaryInput(e.target.value)}
-                className={`w-full rounded-lg border px-3 py-2 font-mono text-sm tabular-nums focus:border-amber-500 focus:outline-none ${
-                  isLight
-                    ? 'border-slate-300 bg-white text-slate-900'
-                    : 'border-zinc-800 bg-zinc-900 text-zinc-100'
-                }`}
-              />
-            </div>
+          <div className="space-y-1.5">
+            <label
+              htmlFor="add-job-monthly-salary"
+              className={`block text-xs font-semibold ${
+                isLight ? 'text-slate-700' : 'text-zinc-200'
+              }`}
+            >
+              Monthly Salary (IDR)
+            </label>
+            <input
+              id="add-job-monthly-salary"
+              type="number"
+              min="0"
+              step="100000"
+              value={monthlySalaryInput}
+              onChange={(e) => setMonthlySalaryInput(e.target.value)}
+              className={`w-full rounded-lg border px-3 py-2 font-mono text-sm tabular-nums focus:border-amber-500 focus:outline-none ${
+                isLight
+                  ? 'border-slate-300 bg-white text-slate-900'
+                  : 'border-zinc-800 bg-zinc-900 text-zinc-100'
+              }`}
+            />
           </div>
 
-          {/* Live Midpoint Salary Drip Preview */}
+          {/* Live Salary Drip Preview */}
           <div
             className={`rounded-xl border p-3.5 text-xs ${
               isLight
@@ -245,15 +192,7 @@ export function AddJobModal({
                   isLight ? 'text-amber-900' : 'text-amber-200'
                 }`}
               >
-                Midpoint Estimate ((Min + Max) / 2)
-              </span>
-              <span
-                className={`font-mono text-[11px] tabular-nums ${
-                  isLight ? 'text-slate-600' : 'text-zinc-400'
-                }`}
-              >
-                Range: {formatIDR(preview.minSalaryIDR, { compact: true })} –{' '}
-                {formatIDR(preview.maxSalaryIDR, { compact: true })}/mo
+                Estimated Salary
               </span>
             </div>
 
@@ -264,10 +203,10 @@ export function AddJobModal({
                     isLight ? 'text-slate-500' : 'text-zinc-400'
                   }`}
                 >
-                  Mid Monthly
+                  Monthly Salary
                 </span>
                 <span className="font-semibold">
-                  {formatIDR(preview.midMonthlyIDR, { compact: true })}
+                  {formatIDR(preview.monthlySalaryIDR, { compact: true })}
                 </span>
               </div>
               <div>
